@@ -97,49 +97,34 @@ void translateControlPolygon(const size_t        theNbPoles,
 
 //==================================================================================================
 
-// Evaluate the shared basis recurrence. Local knots use exact knot distances for both weights.
-// Local callers request the rows they need and provide a positive middle knot span.
-// This mode stores degree d in row d + 1; it requires derivative request zero.
-// Local evaluation returns 3 when a scalar basis product loses its normal exponent range.
-template <bool TheLocalSpan>
-int evalBsplineBasis(const int                         theDerivativeRequest,
-                     const int                         theOrder,
-                     const NCollection_Array1<double>& theFlatKnots,
-                     const double                      theParameter,
-                     int&                              theFirstIndex,
-                     math_Matrix&                      theBasis,
-                     bool                              thePeriodic)
+// Evaluate the shared basis recurrence
+inline int evalBsplineBasis(const int                         theDerivativeRequest,
+                            const int                         theOrder,
+                            const NCollection_Array1<double>& theFlatKnots,
+                            const double                      theParameter,
+                            int&                              theFirstIndex,
+                            math_Matrix&                      theBasis,
+                            bool                              thePeriodic)
 {
   // Rows hold values followed by derivatives; columns hold the nonzero basis functions.
   theFirstIndex           = 0;
   const int aLocalRequest = std::min(theDerivativeRequest, theOrder - 1);
 
-  if constexpr (!TheLocalSpan)
+  if (theBasis.LowerCol() != 1 || theBasis.UpperCol() < theOrder || theBasis.LowerRow() != 1
+      || theBasis.UpperRow() <= aLocalRequest)
   {
-    if (theBasis.LowerCol() != 1 || theBasis.UpperCol() < theOrder || theBasis.LowerRow() != 1
-        || theBasis.UpperRow() <= aLocalRequest)
-    {
-      return 1;
-    }
+    return 1;
   }
 
-  int    ii         = 0;
+  int    ii         = theFlatKnots.Lower() + theOrder - 2;
   double aParameter = theParameter;
-  if constexpr (TheLocalSpan)
-  {
-    ii = theFlatKnots.Lower() + theOrder - 1;
-  }
-  else
-  {
-    ii = theFlatKnots.Lower() + theOrder - 2;
-    BSplCLib::LocateParameter(theOrder - 1,
-                              theFlatKnots,
-                              BSplCLib::NoMults(),
-                              theParameter,
-                              thePeriodic,
-                              ii,
-                              aParameter);
-  }
+  BSplCLib::LocateParameter(theOrder - 1,
+                            theFlatKnots,
+                            BSplCLib::NoMults(),
+                            theParameter,
+                            thePeriodic,
+                            ii,
+                            aParameter);
 
   theFirstIndex = ii - theOrder + 1;
 
@@ -147,21 +132,11 @@ int evalBsplineBasis(const int                         theDerivativeRequest,
   // (math_Matrix::Value -> math_DoubleTab::Value -> NCollection_Array2::Value ->
   // NCollection_Array1::at with bounds checks and DYLD stubs in tight loops).
   const int        aBasisNCols = theBasis.ColNumber();
-  const int        aFirstRow   = theBasis.LowerRow();
-  double*          aBasisData  = &theBasis(aFirstRow, 1);
+  double*          aBasisData  = &theBasis(1, 1);
   const double*    aKnotsData  = &theFlatKnots(theFlatKnots.Lower());
   constexpr double aResolution = gp::Resolution();
   ii -= theFlatKnots.Lower(); // rebase to zero-based indexing into aKnotsData
 
-  double* const aRowsData = aBasisData;
-  if constexpr (TheLocalSpan)
-  {
-    aBasisData += (theOrder - aFirstRow) * aBasisNCols;
-    if (aFirstRow == 1)
-    {
-      aRowsData[0] = 1.0;
-    }
-  }
   aBasisData[0] = 1.0;
   for (int qq = 2; qq <= theOrder - aLocalRequest; qq++)
   {
@@ -170,39 +145,18 @@ int evalBsplineBasis(const int                         theDerivativeRequest,
     for (int pp = 1; pp <= qq - 1; pp++)
     {
       const double aScale = aKnotsData[ii + pp] - aKnotsData[ii - qq + pp + 1];
-      if constexpr (!TheLocalSpan)
+      if (std::abs(aScale) < aResolution)
       {
-        if (std::abs(aScale) < aResolution)
-        {
-          return 2;
-        }
+        return 2;
       }
 
-      const double aFactor = (aParameter - aKnotsData[ii - qq + pp + 1]) / aScale;
-      const double aLeftFactor =
-        TheLocalSpan ? (aKnotsData[ii + pp] - aParameter) / aScale : (1.0 - aFactor);
-      const double aValue = aBasisData[pp - 1];
-      const double aSaved = aFactor * aValue;
-      const double aLeft  = aLeftFactor * aValue;
-      if constexpr (TheLocalSpan)
-      {
-        // A small basis product can still give a finite coordinate after pole scaling.
-        if (aValue != 0.0
-            && ((aFactor != 0.0 && aSaved < RealSmall())
-                || (aLeftFactor != 0.0 && aLeft < RealSmall())))
-        {
-          return 3;
-        }
-      }
-      aBasisData[pp - 1] = aLeft + aBasisData[qq - 1];
-      aBasisData[qq - 1] = aSaved;
-    }
-    if constexpr (TheLocalSpan)
-    {
-      if (qq >= aFirstRow && qq < theOrder)
-      {
-        std::copy_n(aBasisData, qq, aRowsData + (qq - aFirstRow) * aBasisNCols);
-      }
+      const double aFactor     = (aParameter - aKnotsData[ii - qq + pp + 1]) / aScale;
+      const double aLeftFactor = 1.0 - aFactor;
+      const double aValue      = aBasisData[pp - 1];
+      const double aSaved      = aFactor * aValue;
+      const double aLeft       = aLeftFactor * aValue;
+      aBasisData[pp - 1]       = aLeft + aBasisData[qq - 1];
+      aBasisData[qq - 1]       = aSaved;
     }
   }
 
@@ -222,20 +176,15 @@ int evalBsplineBasis(const int                         theDerivativeRequest,
     for (int pp = 1; pp <= qq - 1; pp++)
     {
       const double aScale = aKnotsData[ii + pp] - aKnotsData[ii - qq + pp + 1];
-      if constexpr (!TheLocalSpan)
+      if (std::abs(aScale) < aResolution)
       {
-        if (std::abs(aScale) < aResolution)
-        {
-          return 2;
-        }
+        return 2;
       }
 
       const double anInverse = 1.0 / aScale;
-      const double aFactor   = TheLocalSpan ? (aParameter - aKnotsData[ii - qq + pp + 1]) / aScale
-                                            : (aParameter - aKnotsData[ii - qq + pp + 1]) * anInverse;
+      const double aFactor   = (aParameter - aKnotsData[ii - qq + pp + 1]) * anInverse;
       double       aSaved    = aFactor * aBasisData[pp - 1];
-      aBasisData[pp - 1] *=
-        TheLocalSpan ? (aKnotsData[ii + pp] - aParameter) / aScale : (1.0 - aFactor);
+      aBasisData[pp - 1] *= 1.0 - aFactor;
       aBasisData[pp - 1] += aBasisData[qq - 1];
       aBasisData[qq - 1]         = aSaved;
       const double aLocalInverse = static_cast<double>(qq - 1) * anInverse;
