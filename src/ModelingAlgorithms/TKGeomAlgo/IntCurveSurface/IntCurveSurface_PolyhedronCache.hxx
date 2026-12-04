@@ -21,11 +21,9 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <shared_mutex>
 
-//! Polyhedra of one surface's patches, each kept under its exact parameter bounds, for
-//! intersecting many curves with that surface. A polyhedron depends only on the surface and the
-//! bounds, so a kept one gives the intersection a new one would.
-//! Not thread-safe: each thread uses a cache of its own.
+//! Polyhedra of one surface's patches, kept under exact parameter bounds, safe across threads
 class IntCurveSurface_PolyhedronCache : public Standard_Transient
 {
   DEFINE_STANDARD_RTTIEXT(IntCurveSurface_PolyhedronCache, Standard_Transient)
@@ -45,9 +43,14 @@ public:
     std::unique_ptr<IntCurveSurface_ThePolyhedronOfHInter> thePolyhedron);
 
   //! Returns the number of polyhedra kept.
-  int Extent() const { return static_cast<int>(myPolyhedra.size()); }
+  int Extent() const
+  {
+    std::shared_lock<std::shared_mutex> aLock(myMutex);
+    return static_cast<int>(myPolyhedra.size());
+  }
 
 private:
+  mutable std::shared_mutex myMutex;
   std::map<std::array<double, 4>, std::unique_ptr<IntCurveSurface_ThePolyhedronOfHInter>>
     myPolyhedra;
 };

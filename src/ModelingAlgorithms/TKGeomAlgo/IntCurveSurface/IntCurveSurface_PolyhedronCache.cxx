@@ -13,6 +13,7 @@
 
 #include <IntCurveSurface_PolyhedronCache.hxx>
 
+#include <mutex>
 #include <utility>
 
 IMPLEMENT_STANDARD_RTTIEXT(IntCurveSurface_PolyhedronCache, Standard_Transient)
@@ -25,7 +26,8 @@ const IntCurveSurface_ThePolyhedronOfHInter* IntCurveSurface_PolyhedronCache::Fi
   const double theU2,
   const double theV2) const
 {
-  const auto aFound = myPolyhedra.find({theU1, theV1, theU2, theV2});
+  std::shared_lock<std::shared_mutex> aLock(myMutex);
+  const auto                          aFound = myPolyhedra.find({theU1, theV1, theU2, theV2});
   return aFound == myPolyhedra.end() ? nullptr : aFound->second.get();
 }
 
@@ -38,5 +40,8 @@ const IntCurveSurface_ThePolyhedronOfHInter& IntCurveSurface_PolyhedronCache::Ad
   const double                                           theV2,
   std::unique_ptr<IntCurveSurface_ThePolyhedronOfHInter> thePolyhedron)
 {
-  return *(myPolyhedra[{theU1, theV1, theU2, theV2}] = std::move(thePolyhedron));
+  std::unique_lock<std::shared_mutex> aLock(myMutex);
+  const auto [anIt, anInserted] =
+    myPolyhedra.try_emplace({theU1, theV1, theU2, theV2}, std::move(thePolyhedron));
+  return *anIt->second;
 }
