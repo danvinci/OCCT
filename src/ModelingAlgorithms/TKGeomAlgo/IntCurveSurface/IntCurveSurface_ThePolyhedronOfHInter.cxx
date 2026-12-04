@@ -119,23 +119,38 @@ void IntCurveSurface_ThePolyhedronOfHInter::Init(const occ::handle<Adaptor3d_Sur
                                                  const double                          U1,
                                                  const double                          V1)
 {
-  // Initialize grid evaluator with surface
+  const double               dU = (U1 - U0) / static_cast<double>(nbdeltaU);
+  const double               dV = (V1 - V0) / static_cast<double>(nbdeltaV);
+  NCollection_Array1<double> aUParams(1, nbdeltaU + 1);
+  NCollection_Array1<double> aVParams(1, nbdeltaV + 1);
+  for (int i = 0; i <= nbdeltaU; ++i)
+  {
+    aUParams(i + 1) = U0 + i * dU;
+  }
+  for (int j = 0; j <= nbdeltaV; ++j)
+  {
+    aVParams(j + 1) = V0 + j * dV;
+  }
+
   GeomGridEval_Surface anEval(*Surface);
 
-  PolyUtils::InitUniform(anEval,
-                         U0,
-                         V0,
-                         U1,
-                         V1,
-                         nbdeltaU,
-                         nbdeltaV,
-                         static_cast<gp_Pnt*>(C_MyPnts),
-                         static_cast<double*>(C_MyU),
-                         static_cast<double*>(C_MyV),
-                         static_cast<bool*>(C_MyIsOnBounds),
-                         TheBnd);
+  PolyUtils::InitWithParams(anEval,
+                            aUParams,
+                            aVParams,
+                            nbdeltaU,
+                            nbdeltaV,
+                            static_cast<gp_Pnt*>(C_MyPnts),
+                            static_cast<double*>(C_MyU),
+                            static_cast<double*>(C_MyV),
+                            static_cast<bool*>(C_MyIsOnBounds),
+                            TheBnd);
 
-  double tol = PolyUtils::ComputeMaxDeflection(*Surface, *this, NbTriangles());
+  double tol = PolyUtils::ComputeMaxDeflection(anEval,
+                                               static_cast<const gp_Pnt*>(C_MyPnts),
+                                               aUParams,
+                                               aVParams,
+                                               nbdeltaU,
+                                               nbdeltaV);
   DeflectionOverEstimation(tol * 1.2);
   FillBounding();
 
@@ -163,7 +178,12 @@ void IntCurveSurface_ThePolyhedronOfHInter::Init(const occ::handle<Adaptor3d_Sur
                             static_cast<bool*>(C_MyIsOnBounds),
                             TheBnd);
 
-  double tol = PolyUtils::ComputeMaxDeflection(*Surface, *this, NbTriangles());
+  double tol = PolyUtils::ComputeMaxDeflection(anEval,
+                                               static_cast<const gp_Pnt*>(C_MyPnts),
+                                               Upars,
+                                               Vpars,
+                                               nbdeltaU,
+                                               nbdeltaV);
   DeflectionOverEstimation(tol * 1.2);
   FillBounding();
 
