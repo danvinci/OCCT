@@ -24,8 +24,10 @@
 #include <IntPolyh_Tools.hxx>
 
 #include <Adaptor3d_Surface.hxx>
+#include <GeomGridEval_Surface.hxx>
 #include <Precision.hxx>
-#include <IntCurveSurface_ThePolyhedronOfHInter.hxx>
+
+#include "../IntCurveSurface/IntCurveSurface_PolyhedronUtils.pxx"
 
 //=================================================================================================
 
@@ -153,9 +155,18 @@ double IntPolyh_Tools::ComputeDeflection(const occ::handle<Adaptor3d_Surface>& t
                                          const NCollection_Array1<double>&     theUPars,
                                          const NCollection_Array1<double>&     theVPars)
 {
-  IntCurveSurface_ThePolyhedronOfHInter polyhedron(theSurf, theUPars, theVPars);
-  double                                aDeflTol = polyhedron.DeflectionOverEstimation();
-  return aDeflTol;
+  constexpr double THE_MIN_DEFLECTION   = 0.0001;
+  constexpr double THE_DEFLECTION_SCALE = 1.2;
+  if (theUPars.Length() < 2 || theVPars.Length() < 2)
+  {
+    return THE_MIN_DEFLECTION;
+  }
+  GeomGridEval_Surface             anEval(*theSurf);
+  const NCollection_Array2<gp_Pnt> aGrid = anEval.EvaluateGrid(theUPars, theVPars);
+  const double                     aTol =
+    IntCurveSurface_PolyhedronUtils::ComputeMaxDeflection(anEval, aGrid, theUPars, theVPars)
+    * THE_DEFLECTION_SCALE;
+  return aTol < THE_MIN_DEFLECTION ? THE_MIN_DEFLECTION : aTol;
 }
 
 //=================================================================================================
@@ -165,24 +176,19 @@ void IntPolyh_Tools::FillArrayOfPointNormal(const occ::handle<Adaptor3d_Surface>
                                             const NCollection_Array1<double>&     theVPars,
                                             IntPolyh_ArrayOfPointNormal&          thePoints)
 {
-  int aNbU = theUPars.Length();
-  int aNbV = theVPars.Length();
-  int iCnt = 0;
+  const int aNbU = theUPars.Length();
+  const int aNbV = theVPars.Length();
   thePoints.Init(aNbU * aNbV);
+  const NCollection_Array2<GeomGridEval::SurfD1> aGrid =
+    GeomGridEval_Surface(*theSurf).EvaluateGridD1(theUPars, theVPars);
+  int iCnt = 0;
   for (int i = 1; i <= aNbU; ++i)
   {
-    double aU = theUPars(i);
-
     for (int j = 1; j <= aNbV; ++j)
     {
-      double aV = theVPars(j);
-      // Compute the point
-      gp_Pnt aP;
-      gp_Vec aDU, aDV;
-      theSurf->D1(aU, aV, aP, aDU, aDV);
-      // Compute normal
-      gp_Vec aVNorm  = aDU.Crossed(aDV);
-      double aLength = aVNorm.Magnitude();
+      const GeomGridEval::SurfD1& aVal = aGrid(i, j);
+      gp_Vec                      aVNorm  = aVal.D1U.Crossed(aVal.D1V);
+      double                      aLength = aVNorm.Magnitude();
       if (aLength > gp::Resolution())
       {
         aVNorm /= aLength;
@@ -192,9 +198,8 @@ void IntPolyh_Tools::FillArrayOfPointNormal(const occ::handle<Adaptor3d_Surface>
         aVNorm.SetCoord(0.0, 0.0, 0.0);
       }
 
-      // Save the pair
       IntPolyh_PointNormal& aPN = thePoints[iCnt];
-      aPN.Point                 = aP;
+      aPN.Point                 = aVal.Point;
       aPN.Normal                = aVNorm;
 
       ++iCnt;

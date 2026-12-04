@@ -652,6 +652,68 @@ inline double ComputeDeflectionWithCenter(const gp_Pnt& theP1,
 }
 
 inline double ComputeMaxDeflection(GeomGridEval_Surface&             theEval,
+                                   const NCollection_Array2<gp_Pnt>& theGrid,
+                                   const NCollection_Array1<double>& theUpars,
+                                   const NCollection_Array1<double>& theVpars)
+{
+  const int aNbDeltaU = theUpars.Length() - 1;
+  const int aNbDeltaV = theVpars.Length() - 1;
+  if (aNbDeltaU <= 0 || aNbDeltaV <= 0)
+  {
+    return 0.0;
+  }
+
+  NCollection_Array1<double> aUOdd(1, aNbDeltaU);
+  NCollection_Array1<double> aUEven(1, aNbDeltaU);
+  NCollection_Array1<double> aVOdd(1, aNbDeltaV);
+  NCollection_Array1<double> aVEven(1, aNbDeltaV);
+
+  const int i0 = theUpars.Lower();
+  const int j0 = theVpars.Lower();
+  for (int i = 0; i < aNbDeltaU; ++i)
+  {
+    const double u0 = theUpars(i0 + i);
+    const double u1 = theUpars(i0 + i + 1);
+    aUOdd(i + 1)    = (u0 + u1 + u1) / 3.0;
+    aUEven(i + 1)   = (u0 + u1 + u0) / 3.0;
+  }
+  for (int j = 0; j < aNbDeltaV; ++j)
+  {
+    const double v0 = theVpars(j0 + j);
+    const double v1 = theVpars(j0 + j + 1);
+    aVOdd(j + 1)    = (v0 + v0 + v1) / 3.0;
+    aVEven(j + 1)   = (v0 + v1 + v1) / 3.0;
+  }
+
+  const NCollection_Array2<gp_Pnt> aOddCenters  = theEval.EvaluateGrid(aUOdd, aVOdd);
+  const NCollection_Array2<gp_Pnt> aEvenCenters = theEval.EvaluateGrid(aUEven, aVEven);
+
+  double aTol = 0.0;
+  for (int i = 1; i <= aNbDeltaU; ++i)
+  {
+    for (int j = 1; j <= aNbDeltaV; ++j)
+    {
+      const gp_Pnt& aP00 = theGrid(i, j);
+      const gp_Pnt& aP10 = theGrid(i + 1, j);
+      const gp_Pnt& aP11 = theGrid(i + 1, j + 1);
+      const gp_Pnt& aP01 = theGrid(i, j + 1);
+
+      const double aTolOdd = ComputeDeflectionWithCenter(aP00, aP10, aP11, aOddCenters(i, j));
+      if (aTolOdd > aTol)
+      {
+        aTol = aTolOdd;
+      }
+      const double aTolEven = ComputeDeflectionWithCenter(aP00, aP11, aP01, aEvenCenters(i, j));
+      if (aTolEven > aTol)
+      {
+        aTol = aTolEven;
+      }
+    }
+  }
+  return aTol;
+}
+
+inline double ComputeMaxDeflection(GeomGridEval_Surface&             theEval,
                                    const gp_Pnt*                     thePnts,
                                    const NCollection_Array1<double>& theUpars,
                                    const NCollection_Array1<double>& theVpars,
