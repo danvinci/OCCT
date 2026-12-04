@@ -208,6 +208,12 @@ occ::handle<NCollection_HArray1<double>> IntCurveSurface_TheHCurveTool::SamplePa
   double tol    = std::max(0.01 * aDefl2, 1.e-9);
   int    l;
 
+  NCollection_Array1<gp_Pnt> aPnts(1, nbsu);
+  for (i = 1; i <= nbsu; ++i)
+  {
+    aPnts(i) = aBC->Value(aPars(i));
+  }
+
   int NbSamples = 2;
   aFlg(1)       = true;
   aFlg(nbsu)    = true;
@@ -221,12 +227,10 @@ occ::handle<NCollection_HArray1<double>> IntCurveSurface_TheHCurveTool::SamplePa
       continue;
     }
 
-    t2        = aPars(j);
-    gp_Pnt p1 = aBC->Value(t2);
+    const gp_Pnt& p1 = aPnts(j);
     for (k = j + 2; k <= nbsu; ++k)
     {
-      t2        = aPars(k);
-      gp_Pnt p2 = aBC->Value(t2);
+      const gp_Pnt& p2 = aPnts(k);
 
       if (p1.SquareDistance(p2) <= tol)
       {
@@ -244,8 +248,8 @@ occ::handle<NCollection_HArray1<double>> IntCurveSurface_TheHCurveTool::SamplePa
           break;
         }
 
-        gp_Pnt pp = aBC->Value(aPars(l));
-        double d  = lin.SquareDistance(pp);
+        const gp_Pnt& pp = aPnts(l);
+        double        d  = lin.SquareDistance(pp);
 
         if (d <= aDefl2)
         {
