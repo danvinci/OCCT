@@ -651,6 +651,73 @@ inline double ComputeDeflectionWithCenter(const gp_Pnt& theP1,
   return std::abs(P1P.Dot(NormalVector));
 }
 
+inline double ComputeMaxDeflection(GeomGridEval_Surface&             theEval,
+                                   const gp_Pnt*                     thePnts,
+                                   const NCollection_Array1<double>& theUpars,
+                                   const NCollection_Array1<double>& theVpars,
+                                   const int                         theNbDeltaU,
+                                   const int                         theNbDeltaV)
+{
+  if (theNbDeltaU <= 0 || theNbDeltaV <= 0)
+  {
+    return 0.0;
+  }
+
+  NCollection_Array1<double> aUOdd(1, theNbDeltaU);
+  NCollection_Array1<double> aUEven(1, theNbDeltaU);
+  NCollection_Array1<double> aVOdd(1, theNbDeltaV);
+  NCollection_Array1<double> aVEven(1, theNbDeltaV);
+
+  const int i0 = theUpars.Lower();
+  const int j0 = theVpars.Lower();
+  for (int i = 0; i < theNbDeltaU; ++i)
+  {
+    const double u0 = theUpars(i0 + i);
+    const double u1 = theUpars(i0 + i + 1);
+    aUOdd(i + 1)    = (u0 + u1 + u1) / 3.0;
+    aUEven(i + 1)   = (u0 + u1 + u0) / 3.0;
+  }
+  for (int j = 0; j < theNbDeltaV; ++j)
+  {
+    const double v0 = theVpars(j0 + j);
+    const double v1 = theVpars(j0 + j + 1);
+    aVOdd(j + 1)    = (v0 + v0 + v1) / 3.0;
+    aVEven(j + 1)   = (v0 + v1 + v1) / 3.0;
+  }
+
+  const NCollection_Array2<gp_Pnt> aOddCenters  = theEval.EvaluateGrid(aUOdd, aVOdd);
+  const NCollection_Array2<gp_Pnt> aEvenCenters = theEval.EvaluateGrid(aUEven, aVEven);
+
+  const int aStride = theNbDeltaV + 1;
+  double    aTol    = 0.0;
+  for (int i = 0; i < theNbDeltaU; ++i)
+  {
+    const int aRow0 = i * aStride;
+    const int aRow1 = aRow0 + aStride;
+    for (int j = 0; j < theNbDeltaV; ++j)
+    {
+      const gp_Pnt& aP00 = thePnts[aRow0 + j + 1];
+      const gp_Pnt& aP10 = thePnts[aRow1 + j + 1];
+      const gp_Pnt& aP11 = thePnts[aRow1 + j + 2];
+      const gp_Pnt& aP01 = thePnts[aRow0 + j + 2];
+
+      const double aTolOdd =
+        ComputeDeflectionWithCenter(aP00, aP10, aP11, aOddCenters(i + 1, j + 1));
+      if (aTolOdd > aTol)
+      {
+        aTol = aTolOdd;
+      }
+      const double aTolEven =
+        ComputeDeflectionWithCenter(aP00, aP11, aP01, aEvenCenters(i + 1, j + 1));
+      if (aTolEven > aTol)
+      {
+        aTol = aTolEven;
+      }
+    }
+  }
+  return aTol;
+}
+
 //! Compute the maximum deflection over all triangles.
 //! Evaluates triangle centroids individually using the surface adaptor.
 //! @tparam PolyhedronType Type of polyhedron class
