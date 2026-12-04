@@ -27,6 +27,10 @@
 #include <TopAbs_State.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <IntCurveSurface_PolyhedronCache.hxx>
+
+#include <memory>
+#include <mutex>
+#include <vector>
 class IntTools_FClass2d;
 class TopoDS_Face;
 class GeomAPI_ProjectPointOnSurf;
@@ -241,6 +245,12 @@ public:
   //! correct value for all projectors
   Standard_EXPORT void SetPOnSProjectionTolerance(const double theValue);
 
+  //! Checks out a worker context sharing thread-safe caches with this context
+  Standard_EXPORT occ::handle<IntTools_Context> AcquireWorkerContext();
+
+  //! Returns a worker context checked out from AcquireWorkerContext for reuse
+  Standard_EXPORT void ReleaseWorkerContext(occ::handle<IntTools_Context>&& theWorker);
+
   DEFINE_STANDARD_RTTIEXT(IntTools_Context, Standard_Transient)
 
 protected:
@@ -269,8 +279,18 @@ protected:
   double myPOnSTolerance;
 
 private:
+  struct SharedPolyhedronMap;
+
+  IntTools_Context(const occ::handle<NCollection_BaseAllocator>& theAllocator,
+                   const std::shared_ptr<SharedPolyhedronMap>&   theSharedPolyhedra,
+                   const double                                  thePOnSTolerance);
+
   //! Clears map of already cached projectors.
   Standard_EXPORT void clearCachedPOnSProjectors();
+
+  std::shared_ptr<SharedPolyhedronMap>       mySharedPolyhedra;
+  std::mutex                                 myWorkerPoolMutex;
+  std::vector<occ::handle<IntTools_Context>> myIdleWorkers;
 };
 
 #endif // _IntTools_Context_HeaderFile

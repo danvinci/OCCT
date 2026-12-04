@@ -21,10 +21,25 @@
 #include <OSD_Thread.hxx>
 
 #include <mutex>
+#include <type_traits>
+#include <utility>
 
 //! Implementation of Functors/Starters
 class BOPTools_Parallel
 {
+  template <class T, class = void>
+  struct HasWorkerContextPool : std::false_type
+  {
+  };
+
+  template <class T>
+  struct HasWorkerContextPool<
+    T,
+    std::void_t<decltype(std::declval<T&>().AcquireWorkerContext()),
+                decltype(std::declval<T&>().ReleaseWorkerContext(
+                  std::declval<opencascade::handle<T>&&>()))>> : std::true_type
+  {
+  };
   template <class TypeSolverVector>
   class Functor
   {
@@ -57,14 +72,38 @@ class BOPTools_Parallel
   public:
     //! Constructor
     explicit ContextFunctor(TypeSolverVector& theVector)
-        : mySolverVector(theVector)
+        : mySolverVector(theVector),
+          myMainThreadID(0)
     {
+    }
+
+    ~ContextFunctor()
+    {
+      if constexpr (HasWorkerContextPool<TypeContext>::value)
+      {
+        if (!myMainContext.IsNull())
+        {
+          for (typename NCollection_DataMap<Standard_ThreadId,
+                                            opencascade::handle<TypeContext>>::Iterator
+                 anIt(myContextMap);
+               anIt.More();
+               anIt.Next())
+          {
+            if (anIt.Key() != myMainThreadID && !anIt.Value().IsNull())
+            {
+              myMainContext->ReleaseWorkerContext(std::move(anIt.ChangeValue()));
+            }
+          }
+        }
+      }
     }
 
     //! Binds main thread context
     void SetContext(const opencascade::handle<TypeContext>& theContext)
     {
-      myContextMap.Bind(OSD_Thread::Current(), theContext);
+      myMainContext  = theContext;
+      myMainThreadID = OSD_Thread::Current();
+      myContextMap.Bind(myMainThreadID, theContext);
     }
 
     //! Returns current thread context
@@ -79,9 +118,18 @@ class BOPTools_Parallel
         }
       }
 
-      // Create new context
-      opencascade::handle<TypeContext> aContext =
-        new TypeContext(NCollection_BaseAllocator::CommonBaseAllocator());
+      opencascade::handle<TypeContext> aContext;
+      if constexpr (HasWorkerContextPool<TypeContext>::value)
+      {
+        if (!myMainContext.IsNull())
+        {
+          aContext = myMainContext->AcquireWorkerContext();
+        }
+      }
+      if (aContext.IsNull())
+      {
+        aContext = new TypeContext(NCollection_BaseAllocator::CommonBaseAllocator());
+      }
 
       std::lock_guard<std::mutex> aLock(myMutex);
       myContextMap.Bind(aThreadID, aContext);
@@ -104,6 +152,8 @@ class BOPTools_Parallel
 
   private:
     TypeSolverVector&                                                                mySolverVector;
+    opencascade::handle<TypeContext>                                                 myMainContext;
+    Standard_ThreadId                                                                myMainThreadID;
     mutable NCollection_DataMap<Standard_ThreadId, opencascade::handle<TypeContext>> myContextMap;
     mutable std::mutex                                                               myMutex;
   };
@@ -121,9 +171,28 @@ class BOPTools_Parallel
     {
     }
 
+    ~ContextFunctor2()
+    {
+      if constexpr (HasWorkerContextPool<TypeContext>::value)
+      {
+        if (!myMainContext.IsNull())
+        {
+          for (int anIdx = myContextArray.Lower(); anIdx < myContextArray.Upper(); ++anIdx)
+          {
+            opencascade::handle<TypeContext>& aWorker = myContextArray.ChangeValue(anIdx);
+            if (!aWorker.IsNull())
+            {
+              myMainContext->ReleaseWorkerContext(std::move(aWorker));
+            }
+          }
+        }
+      }
+    }
+
     //! Binds main thread context
     void SetContext(const opencascade::handle<TypeContext>& theContext)
     {
+      myMainContext = theContext;
       // clang-format off
       myContextArray.ChangeLast() = theContext; // OSD_ThreadPool::Launcher::UpperThreadIndex() is reserved for a main thread
       // clang-format on
@@ -135,7 +204,17 @@ class BOPTools_Parallel
       opencascade::handle<TypeContext>& aContext = myContextArray.ChangeValue(theThreadIndex);
       if (aContext.IsNull())
       {
-        aContext = new TypeContext(NCollection_BaseAllocator::CommonBaseAllocator());
+        if constexpr (HasWorkerContextPool<TypeContext>::value)
+        {
+          if (!myMainContext.IsNull())
+          {
+            aContext = myMainContext->AcquireWorkerContext();
+          }
+        }
+        if (aContext.IsNull())
+        {
+          aContext = new TypeContext(NCollection_BaseAllocator::CommonBaseAllocator());
+        }
       }
       typename TypeSolverVector::value_type& aSolver = mySolverVector[theIndex];
       aSolver.SetContext(aContext);
@@ -148,6 +227,7 @@ class BOPTools_Parallel
 
   private:
     TypeSolverVector&                                            mySolverVector;
+    opencascade::handle<TypeContext>                             myMainContext;
     mutable NCollection_Array1<opencascade::handle<TypeContext>> myContextArray;
   };
 
