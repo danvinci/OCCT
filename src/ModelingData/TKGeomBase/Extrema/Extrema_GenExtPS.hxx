@@ -28,6 +28,8 @@
 #include <Extrema_ExtFlag.hxx>
 #include <Extrema_ExtAlgo.hxx>
 
+#include <vector>
+
 class Adaptor3d_Surface;
 
 //! It calculates all the extremum distances
@@ -138,13 +140,13 @@ private:
   //! Creation of grid of parametric points
   Standard_EXPORT void BuildGrid(const gp_Pnt& thePoint);
 
-  //! Compute new edge parameters.
-  Standard_EXPORT const Extrema_POnSurfParams& ComputeEdgeParameters(
-    const bool                   IsUEdge,
-    const Extrema_POnSurfParams& theParam0,
-    const Extrema_POnSurfParams& theParam1,
-    const gp_Pnt&                thePoints,
-    const double                 theDiffTol);
+  int computeInteriorEdge(const bool    theIsUEdge,
+                          const int     theUIdx,
+                          const int     theVIdx,
+                          const int     theNode0,
+                          const int     theNode1,
+                          const double  theSqrDist01,
+                          const gp_Pnt& thePoint);
 
 private:
   // disallow copies
@@ -163,7 +165,6 @@ private:
   double mytolu;
   double mytolv;
 
-  NCollection_Array2<Extrema_POnSurfParams>               myPoints;
   NCollection_Handle<NCollection_UBTree<int, Bnd_Sphere>> mySphereUBTree;
   occ::handle<NCollection_HArray1<Bnd_Sphere>>            mySphereArray;
   Extrema_FuncPSNorm                                      myF;
@@ -172,10 +173,17 @@ private:
   Extrema_ExtAlgo                                         myAlgo;
   occ::handle<NCollection_HArray1<double>>                myUParams;
   occ::handle<NCollection_HArray1<double>>                myVParams;
-  NCollection_Array2<Extrema_POnSurfParams>               myFacePntParams;
-  NCollection_Array2<Extrema_POnSurfParams>               myUEdgePntParams;
-  NCollection_Array2<Extrema_POnSurfParams>               myVEdgePntParams;
-  Extrema_POnSurfParams                                   myGridParam;
+  std::vector<double>                                     myNodeX;
+  std::vector<double>                                     myNodeY;
+  std::vector<double>                                     myNodeZ;
+  std::vector<double>                                     myNodeSqrDist;
+  std::vector<double>                                     myUEdgeSqrLen;
+  std::vector<double>                                     myVEdgeSqrLen;
+  std::vector<int>                                        myUEdgeCode;
+  std::vector<int>                                        myVEdgeCode;
+  std::vector<int>                                        myFaceCode;
+  std::vector<Extrema_POnSurfParams>                      myScratchParams;
+  std::size_t                                             myNbScratch = 0;
 };
 
 #endif // _Extrema_GenExtPS_HeaderFile
