@@ -85,6 +85,12 @@ IntTools_SurfaceRangeLocalizeData& IntTools_SurfaceRangeLocalizeData::Assign(
   myUIndMax    = Other.myUIndMax;
   myVIndMin    = Other.myVIndMin;
   myVIndMax    = Other.myVIndMax;
+  myGridFirstU = Other.myGridFirstU;
+  myGridLastU  = Other.myGridLastU;
+  myGridFirstV = Other.myGridFirstV;
+  myGridLastV  = Other.myGridLastV;
+  myGridTol    = Other.myGridTol;
+  myHasGridKey = Other.myHasGridKey;
 
   if (!Other.myUParams.IsNull())
   {
@@ -296,6 +302,7 @@ void IntTools_SurfaceRangeLocalizeData::ClearGrid()
   myUIndMax    = 0;
   myVIndMin    = 0;
   myVIndMax    = 0;
+  myHasGridKey = false;
 
   if (!myUParams.IsNull())
   {
