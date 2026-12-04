@@ -41,8 +41,11 @@
 #include <BVH_BoxSet.hxx>
 #include <BVH_LinearBuilder.hxx>
 #include <BVH_Traverse.hxx>
+#include <GeomGridEval_Surface.hxx>
 #include <gp_Pnt.hxx>
 #include <IntPolyh_MaillageAffinage.hxx>
+
+#include "../IntCurveSurface/IntCurveSurface_PolyhedronUtils.pxx"
 #include <IntPolyh_Point.hxx>
 #include <IntPolyh_SectionLine.hxx>
 #include <IntPolyh_StartPoint.hxx>
@@ -386,15 +389,28 @@ void IntPolyh_MaillageAffinage::FillArrayOfPnt(const int                        
   }
   //
   TPoints.Init(aNbU * aNbV);
+  NCollection_Array1<double> aUGrid(1, aNbU);
+  NCollection_Array1<double> aVGrid(1, aNbV);
+  for (i = 1; i <= aNbU; ++i)
+  {
+    aUGrid(i) = Upars(i);
+  }
+  for (j = 1; j <= aNbV; ++j)
+  {
+    aVGrid(j) = Vpars(j);
+  }
+  GeomGridEval_Surface             anEval(*aS);
+  const NCollection_Array2<gp_Pnt> aGrid = anEval.EvaluateGrid(aUGrid, aVGrid);
+
   iCnt = 0;
   for (i = 1; i <= aNbU; ++i)
   {
     bDegI = (aID1 == i || aID2 == i);
-    aU    = Upars(i);
+    aU    = aUGrid(i);
     for (j = 1; j <= aNbV; ++j)
     {
-      aV = Vpars(j);
-      aP = aS->Value(aU, aV);
+      aV = aVGrid(j);
+      aP = aGrid(i, j);
       aP.Coord(aX, aY, aZ);
       IntPolyh_Point& aIP = TPoints[iCnt];
       aIP.Set(aX, aY, aZ, aU, aV);
@@ -411,8 +427,20 @@ void IntPolyh_MaillageAffinage::FillArrayOfPnt(const int                        
   //
   TPoints.SetNbItems(iCnt);
   //
-  aTol = !theDeflTol ? IntPolyh_Tools::ComputeDeflection(aS, Upars, Vpars) : *theDeflTol;
-  aTol *= 1.2;
+  constexpr double THE_DEFLECTION_SCALE = 1.2;
+  if (theDeflTol != nullptr)
+  {
+    aTol = *theDeflTol;
+  }
+  else
+  {
+    constexpr double THE_MIN_DEFLECTION = 0.0001;
+    const double     aDefl =
+      IntCurveSurface_PolyhedronUtils::ComputeMaxDeflection(anEval, aGrid, aUGrid, aVGrid)
+      * THE_DEFLECTION_SCALE;
+    aTol = aDefl < THE_MIN_DEFLECTION ? THE_MIN_DEFLECTION : aDefl;
+  }
+  aTol *= THE_DEFLECTION_SCALE;
 
   double a1, a2, a3, b1, b2, b3;
   //
@@ -1098,6 +1126,51 @@ void IntPolyh_MaillageAffinage::LocalSurfaceRefinement(const int SurfID)
 //           --> deflection max
 //           --> deflection min
 //=======================================================================
+static double computeTriangleDeflection(IntPolyh_Triangle&            theTriangle,
+                                        const IntPolyh_ArrayOfPoints& thePoints,
+                                        const gp_Pnt&                 theCenter)
+{
+  theTriangle.SetDeflection(0.0);
+  const IntPolyh_Point& aP1  = thePoints[theTriangle.FirstPoint()];
+  const IntPolyh_Point& aP2  = thePoints[theTriangle.SecondPoint()];
+  const IntPolyh_Point& aP3  = thePoints[theTriangle.ThirdPoint()];
+  int                   aDeg = 0;
+  if (aP1.Degenerated())
+  {
+    ++aDeg;
+  }
+  if (aP2.Degenerated())
+  {
+    ++aDeg;
+  }
+  if (aP3.Degenerated())
+  {
+    ++aDeg;
+  }
+  if (aDeg > 1)
+  {
+    theTriangle.SetDegenerated(true);
+    return 0.0;
+  }
+  IntPolyh_Point aNorm;
+  aNorm.Cross(aP2 - aP1, aP3 - aP1);
+  const double aSqNorm = aNorm.SquareModulus();
+  if (aSqNorm < SquareMyConfusionPrecision)
+  {
+    theTriangle.SetDegenerated(true);
+    return 0.0;
+  }
+  double aX = 0.0;
+  double aY = 0.0;
+  double aZ = 0.0;
+  theCenter.Coord(aX, aY, aZ);
+  IntPolyh_Point aBary(aX, aY, aZ, 0.0, 0.0);
+  aNorm              = aNorm / std::sqrt(aSqNorm);
+  const double aDefl = std::abs(aNorm.Dot(aBary - aP1));
+  theTriangle.SetDeflection(aDefl);
+  return aDefl;
+}
+
 void IntPolyh_MaillageAffinage::ComputeDeflections(const int SurfID)
 {
   occ::handle<Adaptor3d_Surface> aSurface   = (SurfID == 1) ? MaSurface1 : MaSurface2;
@@ -1109,6 +1182,68 @@ void IntPolyh_MaillageAffinage::ComputeDeflections(const int SurfID)
   FlecheMax       = -RealLast();
   FlecheMin       = RealLast();
   const int FinTT = TTriangles.NbItems();
+
+  const int aNbU     = (SurfID == 1) ? NbSamplesU1 : NbSamplesU2;
+  const int aNbV     = (SurfID == 1) ? NbSamplesV1 : NbSamplesV2;
+  const int aNbCellU = aNbU - 1;
+  const int aNbCellV = aNbV - 1;
+  if (aNbCellU >= 1 && aNbCellV >= 1 && TPoints.NbItems() == aNbU * aNbV
+      && FinTT == 2 * aNbCellU * aNbCellV)
+  {
+    constexpr double           THE_TRI_VERTICES = 3.0;
+    NCollection_Array1<double> aU1(1, aNbCellU);
+    NCollection_Array1<double> aU2(1, aNbCellU);
+    NCollection_Array1<double> aV1(1, aNbCellV);
+    NCollection_Array1<double> aV2(1, aNbCellV);
+    for (int aU = 0; aU < aNbCellU; ++aU)
+    {
+      const double aU0    = TPoints[aU * aNbV].U();
+      const double aUNext = TPoints[(aU + 1) * aNbV].U();
+      aU1(aU + 1)         = (aU0 + aU0 + aUNext) / THE_TRI_VERTICES;
+      aU2(aU + 1)         = (aU0 + aUNext + aUNext) / THE_TRI_VERTICES;
+    }
+    for (int aV = 0; aV < aNbCellV; ++aV)
+    {
+      const double aV0    = TPoints[aV].V();
+      const double aVNext = TPoints[aV + 1].V();
+      aV1(aV + 1)         = (aV0 + aVNext + aVNext) / THE_TRI_VERTICES;
+      aV2(aV + 1)         = (aV0 + aVNext + aV0) / THE_TRI_VERTICES;
+    }
+    GeomGridEval_Surface             anEval(*aSurface);
+    const NCollection_Array2<gp_Pnt> aGrid1 = anEval.EvaluateGrid(aU1, aV1);
+    const NCollection_Array2<gp_Pnt> aGrid2 = anEval.EvaluateGrid(aU2, aV2);
+    if (!aGrid1.IsEmpty() && !aGrid2.IsEmpty())
+    {
+      int aTriIdx = 0;
+      for (int aU = 1; aU <= aNbCellU; ++aU)
+      {
+        for (int aV = 1; aV <= aNbCellV; ++aV)
+        {
+          const double aF1 = computeTriangleDeflection(TTriangles[aTriIdx], TPoints, aGrid1(aU, aV));
+          if (aF1 > FlecheMax)
+          {
+            FlecheMax = aF1;
+          }
+          if (aF1 < FlecheMin)
+          {
+            FlecheMin = aF1;
+          }
+          ++aTriIdx;
+          const double aF2 = computeTriangleDeflection(TTriangles[aTriIdx], TPoints, aGrid2(aU, aV));
+          if (aF2 > FlecheMax)
+          {
+            FlecheMax = aF2;
+          }
+          if (aF2 < FlecheMin)
+          {
+            FlecheMin = aF2;
+          }
+          ++aTriIdx;
+        }
+      }
+      return;
+    }
+  }
 
   for (int i = 0; i < FinTT; i++)
   {
