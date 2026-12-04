@@ -81,6 +81,35 @@ bool isTrimmedBSpline(const occ::handle<Geom_Surface>& theSurface)
   return theSurface != aBasis && !occ::down_cast<Geom_BSplineSurface>(aBasis).IsNull();
 }
 
+void getAdaptorBoundTols(const Adaptor3d_Surface& theAdaptor, double& theTolU, double& theTolV)
+{
+  if (theAdaptor.IsKind(STANDARD_TYPE(GeomAdaptor_TransformedSurface)))
+  {
+    const auto& anOrig =
+      static_cast<const GeomAdaptor_TransformedSurface&>(theAdaptor).AdaptorSurfaceOriginal();
+    theTolU = anOrig.ToleranceU();
+    theTolV = anOrig.ToleranceV();
+    return;
+  }
+  if (theAdaptor.IsKind(STANDARD_TYPE(GeomAdaptor_Surface)))
+  {
+    const auto& aGeom = static_cast<const GeomAdaptor_Surface&>(theAdaptor);
+    theTolU           = aGeom.ToleranceU();
+    theTolV           = aGeom.ToleranceV();
+    return;
+  }
+  theTolU = 0.0;
+  theTolV = 0.0;
+}
+
+bool isOnAdaptorBound(const double theParam,
+                      const double theFirst,
+                      const double theLast,
+                      const double theTol)
+{
+  return std::abs(theParam - theFirst) <= theTol || std::abs(theParam - theLast) <= theTol;
+}
+
 //==================================================================================================
 
 bool hasSurfaceBounds(const Adaptor3d_Surface&         theAdaptor,
@@ -465,11 +494,6 @@ NCollection_Array2<GeomGridEval::SurfD1> GeomGridEval_Surface::EvaluateGridD1(
   const NCollection_Array1<double>& theUParams,
   const NCollection_Array1<double>& theVParams) const
 {
-  if (myDerivAdaptor != nullptr)
-  {
-    return GeomGridEval_OtherSurface(myDerivAdaptor).EvaluateGridD1(theUParams, theVParams);
-  }
-
   NCollection_Array2<GeomGridEval::SurfD1> aResult = std::visit(
     [&theUParams, &theVParams](const auto& theEval) -> NCollection_Array2<GeomGridEval::SurfD1> {
       using T = std::decay_t<decltype(theEval)>;
@@ -489,6 +513,37 @@ NCollection_Array2<GeomGridEval::SurfD1> GeomGridEval_Surface::EvaluateGridD1(
     applyTransformation(aResult);
   }
 
+  if (myDerivAdaptor != nullptr && !aResult.IsEmpty())
+  {
+    const double aUFirst = myDerivAdaptor->FirstUParameter();
+    const double aULast  = myDerivAdaptor->LastUParameter();
+    const double aVFirst = myDerivAdaptor->FirstVParameter();
+    const double aVLast  = myDerivAdaptor->LastVParameter();
+    double       aTolU   = 0.0;
+    double       aTolV   = 0.0;
+    getAdaptorBoundTols(*myDerivAdaptor, aTolU, aTolV);
+    const int aNbU = theUParams.Length();
+    const int aNbV = theVParams.Length();
+    const int aULo = theUParams.Lower();
+    const int aVLo = theVParams.Lower();
+    for (int iU = 1; iU <= aNbU; ++iU)
+    {
+      const double aU      = theUParams.Value(aULo + iU - 1);
+      const bool   aUBound = isOnAdaptorBound(aU, aUFirst, aULast, aTolU);
+      for (int iV = 1; iV <= aNbV; ++iV)
+      {
+        const double aV = theVParams.Value(aVLo + iV - 1);
+        if (aUBound || isOnAdaptorBound(aV, aVFirst, aVLast, aTolV))
+        {
+          gp_Pnt aPnt;
+          gp_Vec aD1U, aD1V;
+          myDerivAdaptor->D1(aU, aV, aPnt, aD1U, aD1V);
+          aResult.ChangeValue(iU, iV) = {aPnt, aD1U, aD1V};
+        }
+      }
+    }
+  }
+
   return aResult;
 }
 
@@ -498,11 +553,6 @@ NCollection_Array2<GeomGridEval::SurfD2> GeomGridEval_Surface::EvaluateGridD2(
   const NCollection_Array1<double>& theUParams,
   const NCollection_Array1<double>& theVParams) const
 {
-  if (myDerivAdaptor != nullptr)
-  {
-    return GeomGridEval_OtherSurface(myDerivAdaptor).EvaluateGridD2(theUParams, theVParams);
-  }
-
   NCollection_Array2<GeomGridEval::SurfD2> aResult = std::visit(
     [&theUParams, &theVParams](const auto& theEval) -> NCollection_Array2<GeomGridEval::SurfD2> {
       using T = std::decay_t<decltype(theEval)>;
@@ -520,6 +570,37 @@ NCollection_Array2<GeomGridEval::SurfD2> GeomGridEval_Surface::EvaluateGridD2(
   if (myTrsf.has_value())
   {
     applyTransformation(aResult);
+  }
+
+  if (myDerivAdaptor != nullptr && !aResult.IsEmpty())
+  {
+    const double aUFirst = myDerivAdaptor->FirstUParameter();
+    const double aULast  = myDerivAdaptor->LastUParameter();
+    const double aVFirst = myDerivAdaptor->FirstVParameter();
+    const double aVLast  = myDerivAdaptor->LastVParameter();
+    double       aTolU   = 0.0;
+    double       aTolV   = 0.0;
+    getAdaptorBoundTols(*myDerivAdaptor, aTolU, aTolV);
+    const int aNbU = theUParams.Length();
+    const int aNbV = theVParams.Length();
+    const int aULo = theUParams.Lower();
+    const int aVLo = theVParams.Lower();
+    for (int iU = 1; iU <= aNbU; ++iU)
+    {
+      const double aU      = theUParams.Value(aULo + iU - 1);
+      const bool   aUBound = isOnAdaptorBound(aU, aUFirst, aULast, aTolU);
+      for (int iV = 1; iV <= aNbV; ++iV)
+      {
+        const double aV = theVParams.Value(aVLo + iV - 1);
+        if (aUBound || isOnAdaptorBound(aV, aVFirst, aVLast, aTolV))
+        {
+          gp_Pnt aPnt;
+          gp_Vec aD1U, aD1V, aD2U, aD2V, aD2UV;
+          myDerivAdaptor->D2(aU, aV, aPnt, aD1U, aD1V, aD2U, aD2V, aD2UV);
+          aResult.ChangeValue(iU, iV) = {aPnt, aD1U, aD1V, aD2U, aD2V, aD2UV};
+        }
+      }
+    }
   }
 
   return aResult;
