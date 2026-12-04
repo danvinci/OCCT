@@ -139,6 +139,30 @@ public:
   //! Clears the grid of points.
   Standard_EXPORT void ClearGrid();
 
+  bool HasGridFor(const double theFirstU,
+                  const double theLastU,
+                  const double theFirstV,
+                  const double theLastV,
+                  const double theTol) const
+  {
+    return myHasGridKey && myGridFirstU == theFirstU && myGridLastU == theLastU
+           && myGridFirstV == theFirstV && myGridLastV == theLastV && myGridTol == theTol;
+  }
+
+  void SetGridKey(const double theFirstU,
+                  const double theLastU,
+                  const double theFirstV,
+                  const double theLastV,
+                  const double theTol)
+  {
+    myGridFirstU = theFirstU;
+    myGridLastU  = theLastU;
+    myGridFirstV = theFirstV;
+    myGridLastV  = theLastV;
+    myGridTol    = theTol;
+    myHasGridKey = true;
+  }
+
 private:
   int                                                       myNbSampleU;
   int                                                       myNbSampleV;
@@ -154,6 +178,12 @@ private:
   int                                                       myVIndMin;
   int                                                       myVIndMax;
   double                                                    myDeflection;
+  double                                                    myGridFirstU = 0.0;
+  double                                                    myGridLastU  = 0.0;
+  double                                                    myGridFirstV = 0.0;
+  double                                                    myGridLastV  = 0.0;
+  double                                                    myGridTol    = -1.0;
+  bool                                                      myHasGridKey = false;
 };
 
 #include <IntTools_SurfaceRangeLocalizeData.lxx>

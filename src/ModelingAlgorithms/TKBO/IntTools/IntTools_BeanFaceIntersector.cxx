@@ -40,6 +40,7 @@
 #include <GeomAdaptor_Curve.hxx>
 #include <GeomAdaptor_Surface.hxx>
 #include <GeomAPI_ProjectPointOnCurve.hxx>
+#include <GeomGridEval_Surface.hxx>
 #include <GeomInt.hxx>
 #include <IntAna_QuadQuadGeo.hxx>
 #include <IntCurveSurface_HInter.hxx>
@@ -1861,23 +1862,49 @@ bool IntTools_BeanFaceIntersector::ComputeLocalized()
   IntTools_SurfaceRangeLocalizeData  aSurfaceDataInit(3, 3, dMinU, dMinV);
   IntTools_SurfaceRangeLocalizeData& aSurfaceData = myContext->SurfaceData(mySurface.Face());
   aSurfaceData.RemoveRangeOutAll();
-  aSurfaceData.ClearGrid();
 
   Bnd_Box FBox;
   bool    bFBoxFound = aSurfaceData.FindBox(aSurfaceRange, FBox);
 
+  Bnd_Box EBox;
+  BndLib_Add3dCurve::Add(*myCurve.Trim(myFirstParameter, myLastParameter, Precision::PConfusion()),
+                         myBeanTolerance,
+                         EBox);
+
+  if (bFBoxFound && EBox.IsOut(FBox))
+  {
+    for (int i = 1; i <= myRangeManager.Length(); i++)
+    {
+      myRangeManager.SetFlag(i, 1);
+    }
+    return true;
+  }
+
   if (mySurface.GetType() == GeomAbs_BSplineSurface)
   {
-    occ::handle<Geom_BSplineSurface> aBsplineSurface =
-      occ::down_cast<Geom_BSplineSurface>(myTrsfSurface);
-    ComputeGridPoints(mySurface,
-                      aBsplineSurface,
-                      myUMinParameter,
-                      myUMaxParameter,
-                      myVMinParameter,
-                      myVMaxParameter,
-                      myFaceTolerance,
-                      aSurfaceData);
+    if (!aSurfaceData.HasGridFor(myUMinParameter,
+                                 myUMaxParameter,
+                                 myVMinParameter,
+                                 myVMaxParameter,
+                                 myFaceTolerance))
+    {
+      aSurfaceData.ClearGrid();
+      occ::handle<Geom_BSplineSurface> aBsplineSurface =
+        occ::down_cast<Geom_BSplineSurface>(myTrsfSurface);
+      ComputeGridPoints(mySurface,
+                        aBsplineSurface,
+                        myUMinParameter,
+                        myUMaxParameter,
+                        myVMinParameter,
+                        myVMaxParameter,
+                        myFaceTolerance,
+                        aSurfaceData);
+      aSurfaceData.SetGridKey(myUMinParameter,
+                              myUMaxParameter,
+                              myVMinParameter,
+                              myVMaxParameter,
+                              myFaceTolerance);
+    }
 
     if (!bFBoxFound)
     {
@@ -1893,7 +1920,6 @@ bool IntTools_BeanFaceIntersector::ComputeLocalized()
   }
   else if (!bFBoxFound)
   {
-
     BndLib_AddSurface::Add(mySurface,
                            myUMinParameter,
                            myUMaxParameter,
@@ -1904,20 +1930,12 @@ bool IntTools_BeanFaceIntersector::ComputeLocalized()
     aSurfaceData.AddBox(aSurfaceRange, FBox);
   }
 
-  Bnd_Box EBox;
-
-  BndLib_Add3dCurve::Add(*myCurve.Trim(myFirstParameter, myLastParameter, Precision::PConfusion()),
-                         myBeanTolerance,
-                         EBox);
-
-  if (EBox.IsOut(FBox))
+  if (!bFBoxFound && EBox.IsOut(FBox))
   {
     for (int i = 1; i <= myRangeManager.Length(); i++)
     {
       myRangeManager.SetFlag(i, 1);
     }
-    aSurfaceData.ClearGrid();
-
     return true;
   }
 
@@ -1964,8 +1982,6 @@ bool IntTools_BeanFaceIntersector::ComputeLocalized()
                            aListCurveRange,
                            aListSurfaceRange))
     {
-      aSurfaceData.ClearGrid();
-
       return false;
     }
     NCollection_List<IntTools_CurveRangeSample>   aListCurveRangeSort;
@@ -2153,8 +2169,6 @@ bool IntTools_BeanFaceIntersector::ComputeLocalized()
     }
   }
   ComputeNearRangeBoundaries();
-
-  aSurfaceData.ClearGrid();
 
   return true;
 }
@@ -2415,49 +2429,55 @@ void ComputeGridPoints(const BRepAdaptor_Surface&         theSurf,
   }
 
   // Compute of grid points.
-  gp_Pnt aPnt;
-  double aParU;
-  double aParV;
-  gp_Vec aDU, aDV;
-  double du = 0, dv = 0;
-  bool   isCalcDefl = aNbGridPnts[0] < 30 && aNbGridPnts[1] < 30;
+  constexpr int THE_DEFL_GRID_LIMIT = 30;
+  const int     aNbU                = aNbGridPnts[0];
+  const int     aNbV                = aNbGridPnts[1];
+  const bool    isCalcDefl          = aNbU < THE_DEFL_GRID_LIMIT && aNbV < THE_DEFL_GRID_LIMIT;
 
-  Bnd_Box aGridBox, anExtBox;
-
-  for (i = 1; i <= aNbGridPnts[0]; i++)
+  NCollection_Array1<double> aUGrid(1, aNbU);
+  NCollection_Array1<double> aVGrid(1, aNbV);
+  for (i = 1; i <= aNbU; ++i)
   {
-    aParU = theSurfaceData.GetUParam(i);
+    aUGrid(i) = theSurfaceData.GetUParam(i);
+  }
+  for (j = 1; j <= aNbV; ++j)
+  {
+    aVGrid(j) = theSurfaceData.GetVParam(j);
+  }
 
-    if (isCalcDefl && i < aNbGridPnts[0])
+  GeomGridEval_Surface anEval(theSurf);
+  Bnd_Box              aGridBox, anExtBox;
+
+  if (isCalcDefl)
+  {
+    const NCollection_Array2<GeomGridEval::SurfD1> aGridD1 = anEval.EvaluateGridD1(aUGrid, aVGrid);
+    for (i = 1; i <= aNbU; ++i)
     {
-      du = 0.5 * (theSurfaceData.GetUParam(i + 1) - aParU);
-    }
-
-    for (j = 1; j <= aNbGridPnts[1]; j++)
-    {
-      aParV = theSurfaceData.GetVParam(j);
-
-      if (isCalcDefl)
+      const double aDu = (i < aNbU) ? 0.5 * (aUGrid(i + 1) - aUGrid(i)) : 0.0;
+      for (j = 1; j <= aNbV; ++j)
       {
-        theSurf.D1(aParU, aParV, aPnt, aDU, aDV);
-      }
-      else
-      {
-        theSurf.D0(aParU, aParV, aPnt);
-      }
-
-      theSurfaceData.SetGridPoint(i, j, aPnt);
-      //
-      if (isCalcDefl)
-      {
+        const GeomGridEval::SurfD1& aD1  = aGridD1(i, j);
+        gp_Pnt                      aPnt = aD1.Point;
+        theSurfaceData.SetGridPoint(i, j, aPnt);
         aGridBox.Add(aPnt);
-        if (i < aNbGridPnts[0] && j < aNbGridPnts[1])
+        if (i < aNbU && j < aNbV)
         {
-          dv            = 0.5 * (theSurfaceData.GetVParam(j + 1) - aParV);
-          gp_Vec aShift = du * aDU + dv * aDV;
+          const double aDv    = 0.5 * (aVGrid(j + 1) - aVGrid(j));
+          const gp_Vec aShift = aDu * aD1.D1U + aDv * aD1.D1V;
           aPnt.Translate(aShift);
           anExtBox.Add(aPnt);
         }
+      }
+    }
+  }
+  else
+  {
+    const NCollection_Array2<gp_Pnt> aGrid = anEval.EvaluateGrid(aUGrid, aVGrid);
+    for (i = 1; i <= aNbU; ++i)
+    {
+      for (j = 1; j <= aNbV; ++j)
+      {
+        theSurfaceData.SetGridPoint(i, j, aGrid(i, j));
       }
     }
   }
@@ -2525,53 +2545,56 @@ void BuildBox(const BRepAdaptor_Surface&         theSurf,
               IntTools_SurfaceRangeLocalizeData& theSurfaceData,
               Bnd_Box&                           theBox)
 {
-  int    i;
-  int    j;
-  int    aNbUPnts;
-  int    aNbVPnts;
-  double aParam;
-  gp_Pnt aPnt;
-
   theSurfaceData.SetFrame(theFirstU, theLastU, theFirstV, theLastV);
-  aNbUPnts = theSurfaceData.GetNBUPointsInFrame();
-  aNbVPnts = theSurfaceData.GetNBVPointsInFrame();
+  const int aNbUPnts = theSurfaceData.GetNBUPointsInFrame();
+  const int aNbVPnts = theSurfaceData.GetNBVPointsInFrame();
 
-  // Add corner points.
-  theSurf.D0(theFirstU, theFirstV, aPnt);
-  theBox.Add(aPnt);
-  theSurf.D0(theLastU, theFirstV, aPnt);
-  theBox.Add(aPnt);
-  theSurf.D0(theFirstU, theLastV, aPnt);
-  theBox.Add(aPnt);
-  theSurf.D0(theLastU, theLastV, aPnt);
-  theBox.Add(aPnt);
-
-  for (i = 1; i <= aNbUPnts; i++)
+  NCollection_Array1<double> aUAll(1, aNbUPnts + 2);
+  aUAll(1) = theFirstU;
+  for (int i = 1; i <= aNbUPnts; ++i)
   {
-    // Add top and bottom points.
-    aParam = theSurfaceData.GetUParamInFrame(i);
-    theSurf.D0(aParam, theFirstV, aPnt);
-    theBox.Add(aPnt);
-    theSurf.D0(aParam, theLastV, aPnt);
-    theBox.Add(aPnt);
+    aUAll(i + 1) = theSurfaceData.GetUParamInFrame(i);
+  }
+  aUAll(aNbUPnts + 2) = theLastU;
 
-    // Add internal points.
-    for (j = 1; j <= aNbVPnts; j++)
+  NCollection_Array1<double> aVEnds(1, 2);
+  aVEnds(1) = theFirstV;
+  aVEnds(2) = theLastV;
+
+  GeomGridEval_Surface             anEval(theSurf);
+  const NCollection_Array2<gp_Pnt> aUBorders = anEval.EvaluateGrid(aUAll, aVEnds);
+  for (int i = 1; i <= aNbUPnts + 2; ++i)
+  {
+    theBox.Add(aUBorders(i, 1));
+    theBox.Add(aUBorders(i, 2));
+  }
+
+  for (int i = 1; i <= aNbUPnts; ++i)
+  {
+    for (int j = 1; j <= aNbVPnts; ++j)
     {
-      const gp_Pnt& aGridPnt = theSurfaceData.GetPointInFrame(i, j);
-
-      theBox.Add(aGridPnt);
+      theBox.Add(theSurfaceData.GetPointInFrame(i, j));
     }
   }
 
-  // Add left and right points.
-  for (j = 1; j <= aNbVPnts; j++)
+  if (aNbVPnts > 0)
   {
-    aParam = theSurfaceData.GetVParamInFrame(j);
-    theSurf.D0(theFirstU, aParam, aPnt);
-    theBox.Add(aPnt);
-    theSurf.D0(theLastU, aParam, aPnt);
-    theBox.Add(aPnt);
+    NCollection_Array1<double> aUEnds(1, 2);
+    aUEnds(1) = theFirstU;
+    aUEnds(2) = theLastU;
+
+    NCollection_Array1<double> aVFrame(1, aNbVPnts);
+    for (int j = 1; j <= aNbVPnts; ++j)
+    {
+      aVFrame(j) = theSurfaceData.GetVParamInFrame(j);
+    }
+
+    const NCollection_Array2<gp_Pnt> aVBorders = anEval.EvaluateGrid(aUEnds, aVFrame);
+    for (int j = 1; j <= aNbVPnts; ++j)
+    {
+      theBox.Add(aVBorders(1, j));
+      theBox.Add(aVBorders(2, j));
+    }
   }
 
   theBox.Enlarge(theSurfaceData.GetGridDeflection());
