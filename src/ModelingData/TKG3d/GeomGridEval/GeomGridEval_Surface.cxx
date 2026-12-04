@@ -57,12 +57,12 @@ occ::handle<Geom_Surface> ExtractBasisSurface(const occ::handle<Geom_Surface>& t
 
 //==================================================================================================
 
-bool needsSurfaceAdaptor(const occ::handle<Geom_Surface>& theSurface)
+bool hasEvalRepresentation(const occ::handle<Geom_Surface>& theSurface)
 {
   const occ::handle<Geom_Surface> aBasis = ExtractBasisSurface(theSurface);
   if (const occ::handle<Geom_BSplineSurface> aSpline = occ::down_cast<Geom_BSplineSurface>(aBasis))
   {
-    return theSurface != aBasis || aSpline->HasEvalRepresentation();
+    return aSpline->HasEvalRepresentation();
   }
   if (const occ::handle<Geom_BezierSurface> aBezier = occ::down_cast<Geom_BezierSurface>(aBasis))
   {
@@ -73,6 +73,12 @@ bool needsSurfaceAdaptor(const occ::handle<Geom_Surface>& theSurface)
     return anOffset->HasEvalRepresentation();
   }
   return false;
+}
+
+bool isTrimmedBSpline(const occ::handle<Geom_Surface>& theSurface)
+{
+  const occ::handle<Geom_Surface> aBasis = ExtractBasisSurface(theSurface);
+  return theSurface != aBasis && !occ::down_cast<Geom_BSplineSurface>(aBasis).IsNull();
 }
 
 //==================================================================================================
@@ -175,19 +181,22 @@ GeomGridEval_Surface::GeomGridEval_Surface(const occ::handle<Geom_Surface>& theS
 
 void GeomGridEval_Surface::initialization(const Adaptor3d_Surface& theSurface)
 {
-  // Reset transformation
   myTrsf.reset();
+  myDerivAdaptor = nullptr;
+  myOwnedAdaptor.Nullify();
 
-  // Check for GeomAdaptor_TransformedSurface (includes BRepAdaptor_Surface)
-  // to extract transformation and underlying geometry
   if (theSurface.IsKind(STANDARD_TYPE(GeomAdaptor_TransformedSurface)))
   {
     const auto& aTransformed = static_cast<const GeomAdaptor_TransformedSurface&>(theSurface);
     const occ::handle<Geom_Surface>& aGeometry = aTransformed.GeomSurfaceOriginal();
+    const bool                       aBoundsDiffer =
+      !aGeometry.IsNull()
+      && (!hasSurfaceBounds(theSurface, aGeometry)
+          || aTransformed.AdaptorSurfaceOriginal().ToleranceU() != 0.0
+          || aTransformed.AdaptorSurfaceOriginal().ToleranceV() != 0.0);
     if (!aGeometry.IsNull()
-        && (needsSurfaceAdaptor(aGeometry) || !hasSurfaceBounds(theSurface, aGeometry)
-            || aTransformed.AdaptorSurfaceOriginal().ToleranceU() != 0.0
-            || aTransformed.AdaptorSurfaceOriginal().ToleranceV() != 0.0))
+        && (hasEvalRepresentation(aGeometry)
+            || (theSurface.GetType() == GeomAbs_OffsetSurface && aBoundsDiffer)))
     {
       mySurfaceType = theSurface.GetType();
       myEvaluator.emplace<GeomGridEval_OtherSurface>(&theSurface);
@@ -195,14 +204,16 @@ void GeomGridEval_Surface::initialization(const Adaptor3d_Surface& theSurface)
     }
     const gp_Trsf& aTrsf = aTransformed.Trsf();
 
-    // Only store transformation if it's not identity
     if (aTrsf.Form() != gp_Identity)
     {
       myTrsf = aTrsf;
     }
 
-    // Initialize with the underlying Geom_Surface
-    initialization(aTransformed.GeomSurfaceOriginal());
+    initFromGeom(aGeometry, false);
+    if (!aGeometry.IsNull() && (isTrimmedBSpline(aGeometry) || aBoundsDiffer))
+    {
+      myDerivAdaptor = &theSurface;
+    }
     return;
   }
 
@@ -290,14 +301,21 @@ void GeomGridEval_Surface::initialization(const Adaptor3d_Surface& theSurface)
 
     if (!aGeomSurf.IsNull())
     {
-      if (needsSurfaceAdaptor(aGeomSurf) || !hasSurfaceBounds(theSurface, aGeomSurf)
-          || aGeomAdaptor.ToleranceU() != 0.0 || aGeomAdaptor.ToleranceV() != 0.0)
+      const bool aBoundsDiffer = !hasSurfaceBounds(theSurface, aGeomSurf)
+                                 || aGeomAdaptor.ToleranceU() != 0.0
+                                 || aGeomAdaptor.ToleranceV() != 0.0;
+      if (hasEvalRepresentation(aGeomSurf)
+          || (theSurface.GetType() == GeomAbs_OffsetSurface && aBoundsDiffer))
       {
         mySurfaceType = theSurface.GetType();
         myEvaluator.emplace<GeomGridEval_OtherSurface>(&theSurface);
         return;
       }
-      initialization(aGeomSurf);
+      initFromGeom(aGeomSurf, false);
+      if (isTrimmedBSpline(aGeomSurf) || aBoundsDiffer)
+      {
+        myDerivAdaptor = &theSurface;
+      }
       return;
     }
 
@@ -324,6 +342,14 @@ void GeomGridEval_Surface::initialization(const Adaptor3d_Surface& theSurface)
 
 void GeomGridEval_Surface::initialization(const occ::handle<Geom_Surface>& theSurface)
 {
+  myDerivAdaptor = nullptr;
+  myOwnedAdaptor.Nullify();
+  initFromGeom(theSurface, true);
+}
+
+void GeomGridEval_Surface::initFromGeom(const occ::handle<Geom_Surface>& theSurface,
+                                        bool                             theNeedOwnedDerivAdaptor)
+{
   if (theSurface.IsNull())
   {
     myEvaluator.emplace<std::monostate>();
@@ -331,7 +357,7 @@ void GeomGridEval_Surface::initialization(const occ::handle<Geom_Surface>& theSu
     return;
   }
 
-  if (needsSurfaceAdaptor(theSurface))
+  if (hasEvalRepresentation(theSurface))
   {
     myOwnedAdaptor = new GeomAdaptor_Surface(theSurface);
     mySurfaceType  = myOwnedAdaptor->GetType();
@@ -339,8 +365,13 @@ void GeomGridEval_Surface::initialization(const occ::handle<Geom_Surface>& theSu
     return;
   }
 
-  // Extract basis surface from potentially nested RectangularTrimmedSurface wrappers
   occ::handle<Geom_Surface> aBasisSurf = ExtractBasisSurface(theSurface);
+
+  if (theNeedOwnedDerivAdaptor && isTrimmedBSpline(theSurface))
+  {
+    myOwnedAdaptor = new GeomAdaptor_Surface(theSurface);
+    myDerivAdaptor = myOwnedAdaptor.get();
+  }
 
   if (auto aPlane = occ::down_cast<Geom_Plane>(aBasisSurf))
   {
@@ -434,6 +465,11 @@ NCollection_Array2<GeomGridEval::SurfD1> GeomGridEval_Surface::EvaluateGridD1(
   const NCollection_Array1<double>& theUParams,
   const NCollection_Array1<double>& theVParams) const
 {
+  if (myDerivAdaptor != nullptr)
+  {
+    return GeomGridEval_OtherSurface(myDerivAdaptor).EvaluateGridD1(theUParams, theVParams);
+  }
+
   NCollection_Array2<GeomGridEval::SurfD1> aResult = std::visit(
     [&theUParams, &theVParams](const auto& theEval) -> NCollection_Array2<GeomGridEval::SurfD1> {
       using T = std::decay_t<decltype(theEval)>;
@@ -462,6 +498,11 @@ NCollection_Array2<GeomGridEval::SurfD2> GeomGridEval_Surface::EvaluateGridD2(
   const NCollection_Array1<double>& theUParams,
   const NCollection_Array1<double>& theVParams) const
 {
+  if (myDerivAdaptor != nullptr)
+  {
+    return GeomGridEval_OtherSurface(myDerivAdaptor).EvaluateGridD2(theUParams, theVParams);
+  }
+
   NCollection_Array2<GeomGridEval::SurfD2> aResult = std::visit(
     [&theUParams, &theVParams](const auto& theEval) -> NCollection_Array2<GeomGridEval::SurfD2> {
       using T = std::decay_t<decltype(theEval)>;
@@ -490,6 +531,11 @@ NCollection_Array2<GeomGridEval::SurfD3> GeomGridEval_Surface::EvaluateGridD3(
   const NCollection_Array1<double>& theUParams,
   const NCollection_Array1<double>& theVParams) const
 {
+  if (myDerivAdaptor != nullptr)
+  {
+    return GeomGridEval_OtherSurface(myDerivAdaptor).EvaluateGridD3(theUParams, theVParams);
+  }
+
   NCollection_Array2<GeomGridEval::SurfD3> aResult = std::visit(
     [&theUParams, &theVParams](const auto& theEval) -> NCollection_Array2<GeomGridEval::SurfD3> {
       using T = std::decay_t<decltype(theEval)>;
@@ -520,6 +566,11 @@ NCollection_Array2<gp_Vec> GeomGridEval_Surface::EvaluateGridDN(
   int                               theNU,
   int                               theNV) const
 {
+  if (myDerivAdaptor != nullptr)
+  {
+    return GeomGridEval_OtherSurface(myDerivAdaptor)
+      .EvaluateGridDN(theUParams, theVParams, theNU, theNV);
+  }
   NCollection_Array2<gp_Vec> aResult = std::visit(
     [&theUParams, &theVParams, theNU, theNV](const auto& theEval) -> NCollection_Array2<gp_Vec> {
       using T = std::decay_t<decltype(theEval)>;

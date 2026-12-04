@@ -166,6 +166,9 @@ protected:
   Standard_EXPORT void initialization(const occ::handle<Geom_Surface>& theSurface);
 
 private:
+  //! Initialize specialized evaluator from geometry handle.
+  void initFromGeom(const occ::handle<Geom_Surface>& theSurface, bool theNeedOwnedDerivAdaptor);
+
   //! Apply transformation to grid of points.
   void applyTransformation(NCollection_Array2<gp_Pnt>& theGrid) const;
 
@@ -182,10 +185,11 @@ private:
   void applyTransformation(NCollection_Array2<gp_Vec>& theGrid) const;
 
   occ::handle<Adaptor3d_Surface>
-                         myOwnedAdaptor; //!< Keeps geometry-based fallback evaluation alive.
-  EvaluatorVariant       myEvaluator;
-  GeomAbs_SurfaceType    mySurfaceType;
-  std::optional<gp_Trsf> myTrsf; //!< Optional transformation for BRepAdaptor surfaces
+                           myOwnedAdaptor; //!< Keeps geometry-based fallback evaluation alive.
+  const Adaptor3d_Surface* myDerivAdaptor = nullptr; //!< Adaptor fallback for derivatives
+  EvaluatorVariant         myEvaluator;
+  GeomAbs_SurfaceType      mySurfaceType;
+  std::optional<gp_Trsf>   myTrsf; //!< Optional transformation for BRepAdaptor surfaces
 };
 
 #endif // _GeomGridEval_Surface_HeaderFile
