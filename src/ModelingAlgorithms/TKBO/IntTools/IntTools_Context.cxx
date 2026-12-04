@@ -53,7 +53,19 @@
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 
+#include <shared_mutex>
+#include <utility>
+
 IMPLEMENT_STANDARD_RTTIEXT(IntTools_Context, Standard_Transient)
+
+struct IntTools_Context::SharedPolyhedronMap
+{
+  std::shared_mutex Mutex;
+  NCollection_DataMap<TopoDS_Shape,
+                      occ::handle<IntCurveSurface_PolyhedronCache>,
+                      TopTools_ShapeMapHasher>
+    Map;
+};
 
 //
 //=================================================================================================
@@ -71,7 +83,8 @@ IntTools_Context::IntTools_Context()
       mySurfAdaptorMap(100, myAllocator),
       myOBBMap(100, myAllocator),
       myCreateFlag(0),
-      myPOnSTolerance(1.e-12)
+      myPOnSTolerance(1.e-12),
+      mySharedPolyhedra(std::make_shared<SharedPolyhedronMap>())
 {
 }
 
@@ -90,7 +103,31 @@ IntTools_Context::IntTools_Context(const occ::handle<NCollection_BaseAllocator>&
       mySurfAdaptorMap(100, myAllocator),
       myOBBMap(100, myAllocator),
       myCreateFlag(1),
-      myPOnSTolerance(1.e-12)
+      myPOnSTolerance(1.e-12),
+      mySharedPolyhedra(std::make_shared<SharedPolyhedronMap>())
+{
+}
+
+//=================================================================================================
+
+IntTools_Context::IntTools_Context(
+  const occ::handle<NCollection_BaseAllocator>& theAllocator,
+  const std::shared_ptr<SharedPolyhedronMap>&   theSharedPolyhedra,
+  const double                                  thePOnSTolerance)
+    : myAllocator(theAllocator),
+      myFClass2dMap(100, myAllocator),
+      myProjPSMap(100, myAllocator),
+      myProjPCMap(100, myAllocator),
+      mySClassMap(100, myAllocator),
+      myProjPTMap(100, myAllocator),
+      myHatcherMap(100, myAllocator),
+      myProjSDataMap(100, myAllocator),
+      myBndBoxDataMap(100, myAllocator),
+      mySurfAdaptorMap(100, myAllocator),
+      myOBBMap(100, myAllocator),
+      myCreateFlag(1),
+      myPOnSTolerance(thePOnSTolerance),
+      mySharedPolyhedra(theSharedPolyhedra)
 {
 }
 
@@ -199,6 +236,7 @@ IntTools_Context::~IntTools_Context()
     myAllocator->Free(pOBB);
   }
   myOBBMap.Clear();
+  myIdleWorkers.clear();
 }
 
 //=================================================================================================
@@ -357,8 +395,30 @@ const occ::handle<IntCurveSurface_PolyhedronCache>& IntTools_Context::Polyhedron
   {
     return *aCache;
   }
-  const occ::handle<IntCurveSurface_PolyhedronCache> aNew = new IntCurveSurface_PolyhedronCache();
-  return *myPolyhedronCacheMap.Bound(theFace, aNew);
+  occ::handle<IntCurveSurface_PolyhedronCache> aShared;
+  {
+    std::shared_lock<std::shared_mutex> aReadLock(mySharedPolyhedra->Mutex);
+    if (const occ::handle<IntCurveSurface_PolyhedronCache>* aFound =
+          mySharedPolyhedra->Map.Seek(theFace))
+    {
+      aShared = *aFound;
+    }
+  }
+  if (aShared.IsNull())
+  {
+    std::unique_lock<std::shared_mutex> aWriteLock(mySharedPolyhedra->Mutex);
+    if (const occ::handle<IntCurveSurface_PolyhedronCache>* aFound =
+          mySharedPolyhedra->Map.Seek(theFace))
+    {
+      aShared = *aFound;
+    }
+    else
+    {
+      aShared = new IntCurveSurface_PolyhedronCache();
+      mySharedPolyhedra->Map.Bind(theFace, aShared);
+    }
+  }
+  return *myPolyhedronCacheMap.Bound(theFace, aShared);
 }
 
 //=================================================================================================
@@ -1026,8 +1086,55 @@ bool IntTools_Context::ProjectPointOnEdge(const gp_Pnt& aP, const TopoDS_Edge& a
 
 void IntTools_Context::SetPOnSProjectionTolerance(const double theValue)
 {
-  myPOnSTolerance = theValue;
+  {
+    std::lock_guard<std::mutex> aLock(myWorkerPoolMutex);
+    myPOnSTolerance = theValue;
+    for (const occ::handle<IntTools_Context>& aWorker : myIdleWorkers)
+    {
+      aWorker->SetPOnSProjectionTolerance(theValue);
+    }
+  }
   clearCachedPOnSProjectors();
+}
+
+//=================================================================================================
+
+occ::handle<IntTools_Context> IntTools_Context::AcquireWorkerContext()
+{
+  occ::handle<IntTools_Context> aWorker;
+  double                        aTol = 1.e-12;
+  {
+    std::lock_guard<std::mutex> aLock(myWorkerPoolMutex);
+    aTol = myPOnSTolerance;
+    if (!myIdleWorkers.empty())
+    {
+      aWorker = std::move(myIdleWorkers.back());
+      myIdleWorkers.pop_back();
+    }
+  }
+  if (aWorker.IsNull())
+  {
+    return new IntTools_Context(NCollection_BaseAllocator::CommonBaseAllocator(),
+                                mySharedPolyhedra,
+                                aTol);
+  }
+  if (aWorker->myPOnSTolerance != aTol)
+  {
+    aWorker->SetPOnSProjectionTolerance(aTol);
+  }
+  return aWorker;
+}
+
+//=================================================================================================
+
+void IntTools_Context::ReleaseWorkerContext(occ::handle<IntTools_Context>&& theWorker)
+{
+  if (theWorker.IsNull())
+  {
+    return;
+  }
+  std::lock_guard<std::mutex> aLock(myWorkerPoolMutex);
+  myIdleWorkers.push_back(std::move(theWorker));
 }
 
 //=================================================================================================
