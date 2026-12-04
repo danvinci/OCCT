@@ -29,6 +29,7 @@
 #include <Adaptor3d_Surface.hxx>
 #include <Adaptor3d_HVertex.hxx>
 #include <GeomAdaptor_Surface.hxx>
+#include <GeomGridEval_Surface.hxx>
 #include <gp_Cone.hxx>
 #include <gp_Pnt.hxx>
 #include <gp_Pnt2d.hxx>
@@ -1252,22 +1253,22 @@ void Adaptor3d_TopolTool::BSplSamplePnts(const double theDefl,
     }
   }
 
-  const double                              aDeflection2     = std::max(theDefl * theDefl, 1.e-9);
-  const double                              aPointTolerance2 = std::max(0.01 * aDeflection2, 1.e-9);
-  NCollection_Array1<std::optional<gp_Pnt>> aSamples(1, std::max(nbsu, nbsv));
+  const double                     aDeflection2     = std::max(theDefl * theDefl, 1.e-9);
+  const double                     aPointTolerance2 = std::max(0.01 * aDeflection2, 1.e-9);
+  const NCollection_Array2<gp_Pnt> aGrid = GeomGridEval_Surface(*myS).EvaluateGrid(anUPars, aVPars);
 
   for (int aDirection = 0; aDirection < 2; ++aDirection)
   {
-    const bool                        isU              = aDirection == 0;
-    const NCollection_Array1<double>& aParameters      = isU ? anUPars : aVPars;
-    const NCollection_Array1<double>& aFixedParameters = isU ? aVPars : anUPars;
-    NCollection_Array1<bool>&         aFlags           = isU ? anUFlg : aVFlg;
-    int&                              aNbSamples       = isU ? myNbSamplesU : myNbSamplesV;
-    const int                         aNbCandidates    = aParameters.Length();
-    aFlags.ChangeFirst()                               = true;
-    aFlags.ChangeLast()                                = true;
+    const bool                        isU           = aDirection == 0;
+    const NCollection_Array1<double>& aParameters   = isU ? anUPars : aVPars;
+    const int                         aNbFixed      = isU ? nbsv : nbsu;
+    NCollection_Array1<bool>&         aFlags        = isU ? anUFlg : aVFlg;
+    int&                              aNbSamples    = isU ? myNbSamplesU : myNbSamplesV;
+    const int                         aNbCandidates = aParameters.Length();
+    aFlags.ChangeFirst()                            = true;
+    aFlags.ChangeLast()                             = true;
 
-    for (const double aFixedParameter : aFixedParameters)
+    for (int aFixedIdx = 1; aFixedIdx <= aNbFixed; ++aFixedIdx)
     {
       int aFirst = 1;
       while (aFirst < aNbCandidates - 1 && aFlags(aFirst + 1))
@@ -1278,17 +1279,8 @@ void Adaptor3d_TopolTool::BSplSamplePnts(const double theDefl,
       {
         break;
       }
-      // Reuse points within each isoparametric deflection check.
-      std::fill_n(aSamples.begin(), aNbCandidates, std::nullopt);
       const auto aPointAt = [&](int theIndex) -> const gp_Pnt& {
-        std::optional<gp_Pnt>& aPoint = aSamples(theIndex);
-        if (!aPoint)
-        {
-          const double aParameter = aParameters(theIndex);
-          aPoint                  = isU ? myS->EvalD0(aParameter, aFixedParameter)
-                                        : myS->EvalD0(aFixedParameter, aParameter);
-        }
-        return *aPoint;
+        return isU ? aGrid.Value(theIndex, aFixedIdx) : aGrid.Value(aFixedIdx, theIndex);
       };
       while (aFirst < aNbCandidates - 1)
       {
