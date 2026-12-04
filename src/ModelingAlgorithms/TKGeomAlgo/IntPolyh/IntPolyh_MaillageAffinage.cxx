@@ -828,21 +828,21 @@ void IntPolyh_MaillageAffinage::FillArrayOfEdges(const int SurfID)
   TEdges[CpteurTabEdges].SetFirstPoint(0);  // U V
   TEdges[CpteurTabEdges].SetSecondPoint(1); // U V+1
   TEdges[CpteurTabEdges].SetSecondTriangle(0);
-  TTriangles[0].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+  TTriangles[0].SetFirstEdge(CpteurTabEdges, 1);
   CpteurTabEdges++;
 
   TEdges[CpteurTabEdges].SetFirstPoint(0);           // U V
   TEdges[CpteurTabEdges].SetSecondPoint(NbSamplesV); // U+1 V
   TEdges[CpteurTabEdges].SetFirstTriangle(1);
-  TTriangles[1].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+  TTriangles[1].SetThirdEdge(CpteurTabEdges, -1);
   CpteurTabEdges++;
 
   TEdges[CpteurTabEdges].SetFirstPoint(0);               // U V
   TEdges[CpteurTabEdges].SetSecondPoint(NbSamplesV + 1); // U+1 V+1
   TEdges[CpteurTabEdges].SetFirstTriangle(0);
-  TTriangles[0].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+  TTriangles[0].SetThirdEdge(CpteurTabEdges, -1);
   TEdges[CpteurTabEdges].SetSecondTriangle(1);
-  TTriangles[1].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+  TTriangles[1].SetFirstEdge(CpteurTabEdges, 1);
   CpteurTabEdges++;
 
   // maillage surU=u0
@@ -852,25 +852,24 @@ void IntPolyh_MaillageAffinage::FillArrayOfEdges(const int SurfID)
   {
     TEdges[CpteurTabEdges].SetFirstPoint(PntInit);      // U V
     TEdges[CpteurTabEdges].SetSecondPoint(PntInit + 1); // U V+1
-    //    TEdges[CpteurTabEdges].SetFirstTriangle(-1);
     TEdges[CpteurTabEdges].SetSecondTriangle(BoucleMeshV * 2);
-    TTriangles[BoucleMeshV * 2].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+    TTriangles[BoucleMeshV * 2].SetFirstEdge(CpteurTabEdges, 1);
     CpteurTabEdges++;
 
     TEdges[CpteurTabEdges].SetFirstPoint(PntInit);                   // U V
     TEdges[CpteurTabEdges].SetSecondPoint(PntInit + NbSamplesV + 1); // U+1 V+1
     TEdges[CpteurTabEdges].SetFirstTriangle(BoucleMeshV * 2);
-    TTriangles[BoucleMeshV * 2].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+    TTriangles[BoucleMeshV * 2].SetThirdEdge(CpteurTabEdges, -1);
     TEdges[CpteurTabEdges].SetSecondTriangle(BoucleMeshV * 2 + 1);
-    TTriangles[BoucleMeshV * 2 + 1].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+    TTriangles[BoucleMeshV * 2 + 1].SetFirstEdge(CpteurTabEdges, 1);
     CpteurTabEdges++;
 
     TEdges[CpteurTabEdges].SetFirstPoint(PntInit);               // U V
     TEdges[CpteurTabEdges].SetSecondPoint(PntInit + NbSamplesV); // U+1 V
     TEdges[CpteurTabEdges].SetFirstTriangle(BoucleMeshV * 2 + 1);
-    TTriangles[BoucleMeshV * 2 + 1].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+    TTriangles[BoucleMeshV * 2 + 1].SetThirdEdge(CpteurTabEdges, -1);
     TEdges[CpteurTabEdges].SetSecondTriangle(BoucleMeshV * 2 - 2);
-    TTriangles[BoucleMeshV * 2 - 2].SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
+    TTriangles[BoucleMeshV * 2 - 2].SetSecondEdge(CpteurTabEdges, 1);
     CpteurTabEdges++;
     PntInit++;
   }
@@ -879,98 +878,82 @@ void IntPolyh_MaillageAffinage::FillArrayOfEdges(const int SurfID)
   PntInit = NbSamplesV;
   for (BoucleMeshV = 1; BoucleMeshV < NbSamplesU - 1; BoucleMeshV++)
   {
+    const int aTriPrevOdd = (BoucleMeshV - 1) * (NbSamplesV - 1) * 2 + 1;
+    const int aTriCurEven = BoucleMeshV * (NbSamplesV - 1) * 2;
+    const int aTriCurOdd  = aTriCurEven + 1;
+
     TEdges[CpteurTabEdges].SetFirstPoint(PntInit);      // U V
     TEdges[CpteurTabEdges].SetSecondPoint(PntInit + 1); // U V+1
-    TEdges[CpteurTabEdges].SetFirstTriangle((BoucleMeshV - 1) * (NbSamplesV - 1) * 2 + 1);
-    TTriangles[(BoucleMeshV - 1) * (NbSamplesV - 1) * 2 + 1].SetEdgeAndOrientation(
-      TEdges[CpteurTabEdges],
-      CpteurTabEdges);
-    TEdges[CpteurTabEdges].SetSecondTriangle(BoucleMeshV * (NbSamplesV - 1) * 2);
-    TTriangles[BoucleMeshV * (NbSamplesV - 1) * 2].SetEdgeAndOrientation(TEdges[CpteurTabEdges],
-                                                                         CpteurTabEdges);
+    TEdges[CpteurTabEdges].SetFirstTriangle(aTriPrevOdd);
+    TTriangles[aTriPrevOdd].SetSecondEdge(CpteurTabEdges, -1);
+    TEdges[CpteurTabEdges].SetSecondTriangle(aTriCurEven);
+    TTriangles[aTriCurEven].SetFirstEdge(CpteurTabEdges, 1);
     CpteurTabEdges++;
 
     TEdges[CpteurTabEdges].SetFirstPoint(PntInit);                   // U V
     TEdges[CpteurTabEdges].SetSecondPoint(PntInit + NbSamplesV + 1); // U+1 V+1
-    TEdges[CpteurTabEdges].SetFirstTriangle(BoucleMeshV * (NbSamplesV - 1) * 2);
-    TTriangles[BoucleMeshV * (NbSamplesV - 1) * 2].SetEdgeAndOrientation(TEdges[CpteurTabEdges],
-                                                                         CpteurTabEdges);
-    TEdges[CpteurTabEdges].SetSecondTriangle(BoucleMeshV * (NbSamplesV - 1) * 2 + 1);
-    TTriangles[BoucleMeshV * (NbSamplesV - 1) * 2 + 1].SetEdgeAndOrientation(TEdges[CpteurTabEdges],
-                                                                             CpteurTabEdges);
+    TEdges[CpteurTabEdges].SetFirstTriangle(aTriCurEven);
+    TTriangles[aTriCurEven].SetThirdEdge(CpteurTabEdges, -1);
+    TEdges[CpteurTabEdges].SetSecondTriangle(aTriCurOdd);
+    TTriangles[aTriCurOdd].SetFirstEdge(CpteurTabEdges, 1);
     CpteurTabEdges++;
 
     TEdges[CpteurTabEdges].SetFirstPoint(PntInit);               // U V
     TEdges[CpteurTabEdges].SetSecondPoint(PntInit + NbSamplesV); // U+1 V
-    TEdges[CpteurTabEdges].SetFirstTriangle(BoucleMeshV * (NbSamplesV - 1) * 2 + 1);
-    TTriangles[BoucleMeshV * (NbSamplesV - 1) * 2 + 1].SetEdgeAndOrientation(TEdges[CpteurTabEdges],
-                                                                             CpteurTabEdges);
+    TEdges[CpteurTabEdges].SetFirstTriangle(aTriCurOdd);
+    TTriangles[aTriCurOdd].SetThirdEdge(CpteurTabEdges, -1);
     CpteurTabEdges++;
     PntInit += NbSamplesV;
   }
 
   PntInit = NbSamplesV + 1;
-  // To provide recursion I associate a point with three edges
   for (int BoucleMeshU = 1; BoucleMeshU < NbSamplesU - 1; BoucleMeshU++)
   {
     for (BoucleMeshV = 1; BoucleMeshV < NbSamplesV - 1; BoucleMeshV++)
     {
+      const int aTriPrevOdd = (NbSamplesV - 1) * 2 * (BoucleMeshU - 1) + BoucleMeshV * 2 + 1;
+      const int aTriCurEven = (NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2;
+      const int aTriCurOdd  = aTriCurEven + 1;
+      const int aTriDownEv  = aTriCurEven - 2;
+
       TEdges[CpteurTabEdges].SetFirstPoint(PntInit);      // U V
       TEdges[CpteurTabEdges].SetSecondPoint(PntInit + 1); // U V+1
-      TEdges[CpteurTabEdges].SetFirstTriangle((NbSamplesV - 1) * 2 * (BoucleMeshU - 1)
-                                              + BoucleMeshV * 2 + 1);
-      TTriangles[(NbSamplesV - 1) * 2 * (BoucleMeshU - 1) + BoucleMeshV * 2 + 1]
-        .SetEdgeAndOrientation(TEdges[CpteurTabEdges], CpteurTabEdges);
-      TEdges[CpteurTabEdges].SetSecondTriangle((NbSamplesV - 1) * 2 * BoucleMeshU
-                                               + BoucleMeshV * 2);
-      TTriangles[(NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2].SetEdgeAndOrientation(
-        TEdges[CpteurTabEdges],
-        CpteurTabEdges);
+      TEdges[CpteurTabEdges].SetFirstTriangle(aTriPrevOdd);
+      TTriangles[aTriPrevOdd].SetSecondEdge(CpteurTabEdges, -1);
+      TEdges[CpteurTabEdges].SetSecondTriangle(aTriCurEven);
+      TTriangles[aTriCurEven].SetFirstEdge(CpteurTabEdges, 1);
       CpteurTabEdges++;
 
       TEdges[CpteurTabEdges].SetFirstPoint(PntInit);                   // U V
       TEdges[CpteurTabEdges].SetSecondPoint(PntInit + NbSamplesV + 1); // U+1 V+1
-      TEdges[CpteurTabEdges].SetFirstTriangle((NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2);
-      TTriangles[(NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2].SetEdgeAndOrientation(
-        TEdges[CpteurTabEdges],
-        CpteurTabEdges);
-      TEdges[CpteurTabEdges].SetSecondTriangle((NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2
-                                               + 1);
-      TTriangles[(NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2 + 1].SetEdgeAndOrientation(
-        TEdges[CpteurTabEdges],
-        CpteurTabEdges);
+      TEdges[CpteurTabEdges].SetFirstTriangle(aTriCurEven);
+      TTriangles[aTriCurEven].SetThirdEdge(CpteurTabEdges, -1);
+      TEdges[CpteurTabEdges].SetSecondTriangle(aTriCurOdd);
+      TTriangles[aTriCurOdd].SetFirstEdge(CpteurTabEdges, 1);
       CpteurTabEdges++;
 
       TEdges[CpteurTabEdges].SetFirstPoint(PntInit);               // U V
       TEdges[CpteurTabEdges].SetSecondPoint(PntInit + NbSamplesV); // U+1 V
-      TEdges[CpteurTabEdges].SetFirstTriangle((NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2
-                                              + 1);
-      TTriangles[(NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2 + 1].SetEdgeAndOrientation(
-        TEdges[CpteurTabEdges],
-        CpteurTabEdges);
-      TEdges[CpteurTabEdges].SetSecondTriangle((NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2
-                                               - 2);
-      TTriangles[(NbSamplesV - 1) * 2 * BoucleMeshU + BoucleMeshV * 2 - 2].SetEdgeAndOrientation(
-        TEdges[CpteurTabEdges],
-        CpteurTabEdges);
+      TEdges[CpteurTabEdges].SetFirstTriangle(aTriCurOdd);
+      TTriangles[aTriCurOdd].SetThirdEdge(CpteurTabEdges, -1);
+      TEdges[CpteurTabEdges].SetSecondTriangle(aTriDownEv);
+      TTriangles[aTriDownEv].SetSecondEdge(CpteurTabEdges, 1);
       CpteurTabEdges++;
-      PntInit++; // Pass to the next point
+      PntInit++;
     }
-    PntInit++; // Pass the last point of the column
-    PntInit++; // Pass the first point of the next column
+    PntInit++;
+    PntInit++;
   }
 
   // close mesh on U=u1
-  PntInit = (NbSamplesU - 1) * NbSamplesV; // point U=u1 V=0
+  PntInit = (NbSamplesU - 1) * NbSamplesV;
   for (BoucleMeshV = 0; BoucleMeshV < NbSamplesV - 1; BoucleMeshV++)
   {
-    TEdges[CpteurTabEdges].SetFirstPoint(PntInit);      // U=u1 V
-    TEdges[CpteurTabEdges].SetSecondPoint(PntInit + 1); // U=u1 V+1
-    TEdges[CpteurTabEdges].SetFirstTriangle((NbSamplesU - 2) * (NbSamplesV - 1) * 2
-                                            + BoucleMeshV * 2 + 1);
-    TTriangles[(NbSamplesU - 2) * (NbSamplesV - 1) * 2 + BoucleMeshV * 2 + 1].SetEdgeAndOrientation(
-      TEdges[CpteurTabEdges],
-      CpteurTabEdges);
+    const int aTri = (NbSamplesU - 2) * (NbSamplesV - 1) * 2 + BoucleMeshV * 2 + 1;
+    TEdges[CpteurTabEdges].SetFirstPoint(PntInit);
+    TEdges[CpteurTabEdges].SetSecondPoint(PntInit + 1);
+    TEdges[CpteurTabEdges].SetFirstTriangle(aTri);
+    TTriangles[aTri].SetSecondEdge(CpteurTabEdges, -1);
     CpteurTabEdges++;
     PntInit++;
   }
@@ -978,14 +961,11 @@ void IntPolyh_MaillageAffinage::FillArrayOfEdges(const int SurfID)
   // close mesh on V=v1
   for (BoucleMeshV = 0; BoucleMeshV < NbSamplesU - 1; BoucleMeshV++)
   {
-    TEdges[CpteurTabEdges].SetFirstPoint(NbSamplesV - 1 + BoucleMeshV * NbSamplesV); // U V=v1
-    TEdges[CpteurTabEdges].SetSecondPoint(NbSamplesV - 1
-                                          + (BoucleMeshV + 1) * NbSamplesV); // U+1 V=v1
-    TEdges[CpteurTabEdges].SetSecondTriangle(BoucleMeshV * 2 * (NbSamplesV - 1)
-                                             + (NbSamplesV - 2) * 2);
-    TTriangles[BoucleMeshV * 2 * (NbSamplesV - 1) + (NbSamplesV - 2) * 2].SetEdgeAndOrientation(
-      TEdges[CpteurTabEdges],
-      CpteurTabEdges);
+    const int aTri = BoucleMeshV * 2 * (NbSamplesV - 1) + (NbSamplesV - 2) * 2;
+    TEdges[CpteurTabEdges].SetFirstPoint(NbSamplesV - 1 + BoucleMeshV * NbSamplesV);
+    TEdges[CpteurTabEdges].SetSecondPoint(NbSamplesV - 1 + (BoucleMeshV + 1) * NbSamplesV);
+    TEdges[CpteurTabEdges].SetSecondTriangle(aTri);
+    TTriangles[aTri].SetSecondEdge(CpteurTabEdges, 1);
     CpteurTabEdges++;
   }
   TEdges.SetNbItems(CpteurTabEdges);
