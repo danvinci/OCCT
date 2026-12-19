@@ -33,6 +33,9 @@
 #include <OSD_Parallel.hxx>
 #include <TopExp.hxx>
 #include <TopoDS_Vertex.hxx>
+#include <gp_XY.hxx>
+
+#include <cmath>
 
 #ifdef DEBUG_HEALER
   #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -118,6 +121,34 @@ bool isInToleranceWithSomeOf(const gp_Pnt& theRefPoint,
   const double aSqTol = theTol * theTol;
   return (theRefPoint.SquareDistance(thePoint1) < aSqTol
           || theRefPoint.SquareDistance(thePoint2) < aSqTol);
+}
+
+//! Returns True if the given edge of a face bounded by two edges has two points only and all points
+//! of the other edge lie on the line between them, so the face polygon has no area in UV space.
+bool isChordOfOther(const IMeshData::IFaceHandle& theDFace, const int theEdgeIt)
+{
+  const IMeshData::IWireHandle&   aDWire   = theDFace->GetWire(0);
+  const int                       aOtherIt = 1 - theEdgeIt;
+  const IMeshData::IPCurveHandle& aPCurve =
+    aDWire->GetEdge(theEdgeIt)->GetPCurve(theDFace.get(), aDWire->GetEdgeOrientation(theEdgeIt));
+  const IMeshData::IPCurveHandle& aOther =
+    aDWire->GetEdge(aOtherIt)->GetPCurve(theDFace.get(), aDWire->GetEdgeOrientation(aOtherIt));
+  if (aPCurve->ParametersNb() != 2)
+  {
+    return false;
+  }
+  const gp_XY  aStart     = aPCurve->GetPoint(0).XY();
+  const gp_XY  aChord     = aPCurve->GetPoint(1).XY() - aStart;
+  const double aTolerance = Precision::PConfusion() * aChord.SquareModulus();
+  for (int aPointIt = 1; aPointIt < aOther->ParametersNb() - 1; ++aPointIt)
+  {
+    const gp_XY aVec = aOther->GetPoint(aPointIt).XY() - aStart;
+    if (std::abs(aChord ^ aVec) >= aTolerance)
+    {
+      return false;
+    }
+  }
+  return true;
 }
 } // namespace
 
@@ -262,29 +293,18 @@ void BRepMesh_ModelHealer::process(const IMeshData::IFaceHandle& theDFace) const
 #endif
         aIntersections = aChecker.GetIntersectingEdges();
       }
-      else
+      else if (theDFace->WiresNb() == 1 && theDFace->GetWire(0)->EdgesNb() == 2)
       {
-        if (theDFace->WiresNb() == 1)
+        // a kind of degenerated face - 1 wire, 2 edges and one of them is the chord of the other
+        for (int aEdgeIt = 0; aEdgeIt < 2; ++aEdgeIt)
         {
-          const IMeshData::IWireHandle& aDWire = theDFace->GetWire(0);
-
-          if (aDWire->EdgesNb() == 2)
+          if (isChordOfOther(theDFace, aEdgeIt))
           {
-            const IMeshData::IEdgePtr& aDEdge0 = aDWire->GetEdge(0);
-            const IMeshData::IEdgePtr& aDEdge1 = aDWire->GetEdge(1);
-
-            const IMeshData::IPCurveHandle& aPCurve0 =
-              aDEdge0->GetPCurve(theDFace.get(), aDWire->GetEdgeOrientation(0));
-            const IMeshData::IPCurveHandle& aPCurve1 =
-              aDEdge1->GetPCurve(theDFace.get(), aDWire->GetEdgeOrientation(1));
-
-            if (aPCurve0->ParametersNb() == 2 && aPCurve1->ParametersNb() == 2)
+            if (aIntersections.IsNull())
             {
               aIntersections = new IMeshData::MapOfIEdgePtr;
-              // a kind of degenerated face - 1 wire, 2 edges and both edges are very small
-              aIntersections->Add(aDEdge0);
-              aIntersections->Add(aDEdge1);
             }
+            aIntersections->Add(theDFace->GetWire(0)->GetEdge(aEdgeIt));
           }
         }
       }
