@@ -32,6 +32,7 @@
 #include <IntPatch_ArcFunction.hxx>
 #include <IntPatch_RLine.hxx>
 #include <IntPatch_RstInt.hxx>
+#include <IntPatch_SpecPntType.hxx>
 #include <IntPatch_SpecialPoints.hxx>
 #include <IntPatch_TheIWalking.hxx>
 #include <IntPatch_TheSurfFunction.hxx>
@@ -178,8 +179,16 @@ static IntPatch_SpecPntType IsSeamOrPole(const occ::handle<Adaptor3d_Surface>& t
 
     break;
     case GeomAbs_Sphere:
-    case GeomAbs_Cone:
-      return IntPatch_SPntPoleSeamU;
+    case GeomAbs_Cone: {
+      // The other surface may hold the singularity far away, so the step must straddle it
+      const gp_Pnt aPole =
+        (aType == GeomAbs_Cone)
+          ? theQSurf->Cone().Apex()
+          : ElSLib::Value(0.0, std::copysign(M_PI_2, aVQRef), theQSurf->Sphere());
+      const gp_Vec aVRef(aPole, theLine->Value(theRefIndex).Value());
+      const gp_Vec aVNext(aPole, aP3d);
+      return (aVRef.Dot(aVNext) <= 0.0) ? IntPatch_SPntPoleSeamU : IntPatch_SPntSeamU;
+    }
     default:
       break;
   }

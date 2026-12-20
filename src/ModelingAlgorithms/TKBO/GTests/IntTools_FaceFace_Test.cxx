@@ -630,3 +630,55 @@ TEST_F(IntTools_FaceFaceTest, ConeBezier_StartNearApex)
     BRepBuilderAPI_MakeFace(aCone, 0.0, 2.0 * M_PI, -3.0, 14.0, Precision::Confusion()).Face();
   CheckBezierQuadric(aPoles, aFace, 2);
 }
+
+//! Regression: a cone seam crossing must not splice the apex when the surface also contains it.
+TEST_F(IntTools_FaceFaceTest, ConeBezier_SeamCrossingWithApexOnSurface)
+{
+  const std::vector<gp_Pnt> aPoles = {
+    gp_Pnt(0.0, 0.0, -6.0),
+    gp_Pnt(0.0, 0.0, 20.0),
+    gp_Pnt(4.0, 3.2, -6.0),
+    gp_Pnt(4.0, 3.2, 20.0),
+    gp_Pnt(8.0, -19.2, -6.0),
+    gp_Pnt(8.0, -19.2, 20.0),
+  };
+  const occ::handle<Geom_ConicalSurface> aCone = new Geom_ConicalSurface(gp_Ax3(), M_PI / 4.0, 5.0);
+  const TopoDS_Face                      aFace =
+    BRepBuilderAPI_MakeFace(aCone, 0.0, 2.0 * M_PI, -10.0, 23.0, Precision::Confusion()).Face();
+  CheckBezierQuadric(aPoles, aFace, 3);
+}
+
+//! Regression: a sphere seam crossing must not splice a pole when the surface also contains it.
+TEST_F(IntTools_FaceFaceTest, SphereBezier_SeamCrossingWithPoleOnSurface)
+{
+  const std::vector<gp_Pnt> aPoles = {
+    gp_Pnt(0.0, 0.0, 2.0),
+    gp_Pnt(0.0, 0.0, 12.0),
+    gp_Pnt(4.0, 3.2, 2.0),
+    gp_Pnt(4.0, 3.2, 12.0),
+    gp_Pnt(8.0, -19.2, 2.0),
+    gp_Pnt(8.0, -19.2, 12.0),
+  };
+  const occ::handle<Geom_SphericalSurface> aSphere = new Geom_SphericalSurface(gp_Ax3(), 10.0);
+  const TopoDS_Face aFace = BRepBuilderAPI_MakeFace(aSphere, Precision::Confusion()).Face();
+  CheckBezierQuadric(aPoles, aFace, 2);
+}
+
+//! Regression: a walking step that straddles a sphere pole must still insert the pole.
+//! The geometry is turned about the X axis to reach the south pole. Keep the V direction:
+//! with it reversed, the curves are inaccurate even when the pole is inserted.
+TEST_F(IntTools_FaceFaceTest, SphereBezier_StepOverPole)
+{
+  const occ::handle<Geom_SphericalSurface> aSphere = new Geom_SphericalSurface(gp_Ax3(), 0.2);
+  const TopoDS_Face aFace = BRepBuilderAPI_MakeFace(aSphere, Precision::Confusion()).Face();
+  for (const double aSide : {1.0, -1.0})
+  {
+    const std::vector<gp_Pnt> aPoles = {
+      gp_Pnt(-4.0, -4.0 * aSide, -0.6 * aSide),
+      gp_Pnt(-4.0, 4.0 * aSide, -0.6 * aSide),
+      gp_Pnt(4.0, -4.0 * aSide, aSide),
+      gp_Pnt(4.0, 4.0 * aSide, aSide),
+    };
+    CheckBezierQuadric(aPoles, aFace, 2);
+  }
+}
