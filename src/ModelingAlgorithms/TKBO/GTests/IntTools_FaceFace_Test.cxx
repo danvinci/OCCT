@@ -24,18 +24,25 @@
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepPrimAPI_MakeCone.hxx>
 #include <BRepTools.hxx>
+#include <Geom_BezierSurface.hxx>
 #include <Geom_Circle.hxx>
+#include <Geom_ConicalSurface.hxx>
 #include <Geom_CylindricalSurface.hxx>
 #include <Geom_Plane.hxx>
+#include <Geom_SphericalSurface.hxx>
 #include <Geom_SurfaceOfLinearExtrusion.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Ax3.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Cylinder.hxx>
 #include <gp_Pln.hxx>
+#include <gp_Pnt.hxx>
 #include <IntTools_Curve.hxx>
 #include <IntTools_FaceFace.hxx>
+#include <NCollection_Array2.hxx>
 #include <NCollection_Sequence.hxx>
+#include <Precision.hxx>
+#include <Standard_Handle.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -118,6 +125,30 @@ protected:
     // Create face from plane with circular wire
     BRepBuilderAPI_MakeFace aFaceMaker(aPlane, aWire, true);
     return aFaceMaker.Face();
+  }
+
+  //! Check that a Bezier surface and a quadric face meet in theNbCurves curves within 1.e-5.
+  //! @param thePoles poles of the Bezier surface, two per row
+  //! @param theQuadric face on a sphere or a cone
+  //! @param theNbCurves expected number of curves
+  static void CheckBezierQuadric(const std::vector<gp_Pnt>& thePoles,
+                                 const TopoDS_Face&         theQuadric,
+                                 const int                  theNbCurves)
+  {
+    constexpr double                      aTolMax = 1.e-5;
+    const int                             aNbRows = static_cast<int>(thePoles.size()) / 2;
+    const NCollection_Array2<gp_Pnt>      aPoles(thePoles.front(), 1, aNbRows, 1, 2);
+    const occ::handle<Geom_BezierSurface> aBezier = new Geom_BezierSurface(aPoles);
+
+    IntTools_FaceFace anInters;
+    anInters.SetParameters(true, true, true, Precision::Confusion());
+    anInters.Perform(BRepBuilderAPI_MakeFace(aBezier, Precision::Confusion()).Face(), theQuadric);
+    ASSERT_TRUE(anInters.IsDone());
+    ASSERT_EQ(anInters.Lines().Length(), theNbCurves);
+    for (const IntTools_Curve& aCurve : anInters.Lines())
+    {
+      EXPECT_LE(aCurve.Tolerance(), aTolMax);
+    }
   }
 };
 
@@ -533,4 +564,69 @@ TEST_F(IntTools_FaceFaceTest, OCC23644_CoaxialConesNoRegularCurve)
   EXPECT_EQ(anInters.Lines().Length(), 0);
   ASSERT_EQ(anInters.Points().Length(), 1);
   EXPECT_TRUE(anInters.Points()(1).P1().Pnt().IsEqual(gp_Pnt(0.0, 0.0, 20.0), 1.e-7));
+}
+
+//! Regression: the U parameter of a line must not be smoothed away from the sphere poles.
+TEST_F(IntTools_FaceFaceTest, SphereBezier_LoopAwayFromPole)
+{
+  const std::vector<gp_Pnt> aPoles = {
+    gp_Pnt(-400.0, -400.0, 8.5),
+    gp_Pnt(-400.0, 400.0, 8.5),
+    gp_Pnt(400.0, -400.0, 8.5),
+    gp_Pnt(400.0, 400.0, 8.5),
+  };
+  const occ::handle<Geom_SphericalSurface> aSphere = new Geom_SphericalSurface(gp_Ax3(), 10.0);
+  const TopoDS_Face aFace = BRepBuilderAPI_MakeFace(aSphere, Precision::Confusion()).Face();
+  CheckBezierQuadric(aPoles, aFace, 2);
+}
+
+//! Regression: the U parameter of a line must not be smoothed away from the cone apex.
+TEST_F(IntTools_FaceFaceTest, ConeBezier_LoopAwayFromApex)
+{
+  const std::vector<gp_Pnt> aPoles = {
+    gp_Pnt(-200.0, -200.0, 2.0),
+    gp_Pnt(-200.0, 200.0, 2.0),
+    gp_Pnt(200.0, -200.0, 2.0),
+    gp_Pnt(200.0, 200.0, 2.0),
+  };
+  const occ::handle<Geom_ConicalSurface> aCone = new Geom_ConicalSurface(gp_Ax3(), -0.5, 5.0);
+  const TopoDS_Face                      aFace =
+    BRepBuilderAPI_MakeFace(aCone, 0.0, 2.0 * M_PI, -5.0, 8.0, Precision::Confusion()).Face();
+  CheckBezierQuadric(aPoles, aFace, 2);
+}
+
+//! Regression: the U parameter must be smoothed where a line starts 1.e-8 from a sphere pole.
+//! The pole row comes last: in the opposite order the curves stay accurate without smoothing.
+TEST_F(IntTools_FaceFaceTest, SphereBezier_StartNearPole)
+{
+  const std::vector<gp_Pnt> aPoles = {
+    gp_Pnt(0.6, -0.96, 1.2),
+    gp_Pnt(0.6, -0.96, 0.1),
+    gp_Pnt(0.3, 0.6, 1.2),
+    gp_Pnt(0.3, 0.6, 0.1),
+    gp_Pnt(0.0, 1.e-8, 1.2),
+    gp_Pnt(0.0, 1.e-8, 0.1),
+  };
+  const occ::handle<Geom_SphericalSurface> aSphere = new Geom_SphericalSurface(gp_Ax3(), 1.0);
+  const TopoDS_Face aFace = BRepBuilderAPI_MakeFace(aSphere, Precision::Confusion()).Face();
+  CheckBezierQuadric(aPoles, aFace, 3);
+}
+
+//! Regression: the U parameter must be smoothed where a line starts 5.e-8 from a cone apex.
+//! The apex row comes last, as above. The face continues past the apex: if it ended there,
+//! rounding would decide whether this test can fail.
+TEST_F(IntTools_FaceFaceTest, ConeBezier_StartNearApex)
+{
+  const std::vector<gp_Pnt> aPoles = {
+    gp_Pnt(6.0, 2.0, 8.0),
+    gp_Pnt(6.0, 2.0, -4.0),
+    gp_Pnt(3.0, 6.0, 8.0),
+    gp_Pnt(3.0, 6.0, -4.0),
+    gp_Pnt(0.0, 5.e-8, 8.0),
+    gp_Pnt(0.0, 5.e-8, -4.0),
+  };
+  const occ::handle<Geom_ConicalSurface> aCone = new Geom_ConicalSurface(gp_Ax3(), M_PI / 4.0, 1.0);
+  const TopoDS_Face                      aFace =
+    BRepBuilderAPI_MakeFace(aCone, 0.0, 2.0 * M_PI, -3.0, 14.0, Precision::Confusion()).Face();
+  CheckBezierQuadric(aPoles, aFace, 2);
 }

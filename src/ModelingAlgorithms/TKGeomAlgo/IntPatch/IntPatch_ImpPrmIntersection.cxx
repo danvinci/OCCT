@@ -48,6 +48,8 @@
 #include <math_Matrix.hxx>
 #include <math_Vector.hxx>
 
+#include <cmath>
+
 #ifndef OCCT_DEBUG
   #define No_Standard_RangeError
   #define No_Standard_OutOfRange
@@ -2476,45 +2478,22 @@ static void ToSmooth(const occ::handle<IntSurf_LineOn2S>& Line,
     Line->Value(Index3).ParametersOnS1(U3, V3);
   }
 
-  if (!doU && Quad.TypeQuadric() == GeomAbs_Sphere)
+  // U is unreliable only where the parallel circle degenerates, at a sphere pole or a cone apex
+  constexpr double aRadiusMax = 1.e-5;
+  if (Quad.TypeQuadric() == GeomAbs_Sphere)
   {
-    if (fabs(fabs(U1) - fabs(U2)) > (M_PI / 16.))
-    {
-      doU = true;
-    }
+    constexpr double aDeltaUmax = M_PI / 16.0;
+    const double     aRadius    = Quad.Sphere().Radius() * std::abs(std::cos(V1));
 
-    if (doU && (fabs(U1) <= 1.e-9 || fabs(U1 - 2. * M_PI) <= 1.e-9))
-    {
-      if (fabs(V1 - M_PI / 2.) <= 1.e-9 || fabs(V1 + M_PI / 2.) <= 1.e-9)
-      {
-      }
-      else
-      {
-        doU = false;
-      }
-    }
+    doU = aRadius <= aRadiusMax && std::abs(U1 - U2) > aDeltaUmax;
   }
-
-  if (Quad.TypeQuadric() == GeomAbs_Cone)
+  else if (Quad.TypeQuadric() == GeomAbs_Cone)
   {
-    double Uapx = 0., Vapx = 0.;
-    Quad.Parameters(Quad.Cone().Apex(), Uapx, Vapx);
+    constexpr double aDeltaUmax = M_PI / 32.0;
+    const gp_Cone    aCone      = Quad.Cone();
+    const double     aRadius    = std::abs(aCone.RefRadius() + (V1 * std::sin(aCone.SemiAngle())));
 
-    if (fabs(fabs(U1) - fabs(U2)) > M_PI / 32.)
-    {
-      doU = true;
-    }
-
-    if (doU && (fabs(U1) <= 1.e-9 || fabs(U1 - 2. * M_PI) <= 1.e-9))
-    {
-      if (fabs(V1 - Vapx) <= 1.e-9)
-      {
-      }
-      else
-      {
-        doU = false;
-      }
-    }
+    doU = aRadius <= aRadiusMax && std::abs(U1 - U2) > aDeltaUmax;
   }
 
   if (doU)
