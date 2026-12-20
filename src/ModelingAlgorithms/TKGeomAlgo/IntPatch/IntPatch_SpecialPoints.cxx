@@ -36,6 +36,8 @@
 #include <math_FunctionSetWithDerivatives.hxx>
 #include <math_Matrix.hxx>
 
+#include <cmath>
+
 // The function for searching intersection point, which
 // lies in the seam-edge of the quadric definitely.
 class FuncPreciseSeam : public math_FunctionSetWithDerivatives
@@ -450,6 +452,7 @@ bool IntPatch_SpecialPoints::ProcessSphere(const IntSurf_PntOn2S& thePtIso,
                                            double&                theUquad,
                                            bool&                  theIsIsoChoosen)
 {
+  (void)theVquad;
   theIsIsoChoosen = false;
 
   // Vector with {@ \cos (U_{q}) @, @ \sin (U_{q}) @} coordinates.
@@ -506,14 +509,11 @@ bool IntPatch_SpecialPoints::ProcessSphere(const IntSurf_PntOn2S& thePtIso,
 
     aV1.Normalize();
 
-    if (std::abs(aV1.X()) > std::abs(aV1.Y()))
-    {
-      theUquad = std::copysign(asin(aV1.Y()), theVquad);
-    }
-    else
-    {
-      theUquad = std::copysign(acos(aV1.X()), theVquad);
-    }
+    // The sign of aV1 is arbitrary, so take the direction nearest to thePtIso
+    double aUIso = 0.0;
+    double aVIso = 0.0;
+    thePtIso.ParametersOnSurface(!theIsReversed, aUIso, aVIso);
+    theUquad = aUIso + std::atan(std::tan(std::atan2(aV1.Y(), aV1.X()) - aUIso));
   }
 
   return true;

@@ -664,21 +664,23 @@ TEST_F(IntTools_FaceFaceTest, SphereBezier_SeamCrossingWithPoleOnSurface)
   CheckBezierQuadric(aPoles, aFace, 2);
 }
 
-//! Regression: a walking step that straddles a sphere pole must still insert the pole.
-//! The geometry is turned about the X axis to reach the south pole. Keep the V direction:
-//! with it reversed, the curves are inaccurate even when the pole is inserted.
+//! Regression: a walking step that straddles a sphere pole must insert the pole with the right U,
+//! at either pole and in either V direction of the other surface.
 TEST_F(IntTools_FaceFaceTest, SphereBezier_StepOverPole)
 {
   const occ::handle<Geom_SphericalSurface> aSphere = new Geom_SphericalSurface(gp_Ax3(), 0.2);
   const TopoDS_Face aFace = BRepBuilderAPI_MakeFace(aSphere, Precision::Confusion()).Face();
   for (const double aSide : {1.0, -1.0})
   {
-    const std::vector<gp_Pnt> aPoles = {
-      gp_Pnt(-4.0, -4.0 * aSide, -0.6 * aSide),
-      gp_Pnt(-4.0, 4.0 * aSide, -0.6 * aSide),
-      gp_Pnt(4.0, -4.0 * aSide, aSide),
-      gp_Pnt(4.0, 4.0 * aSide, aSide),
-    };
-    CheckBezierQuadric(aPoles, aFace, 2);
+    for (const double aY : {4.0, -4.0})
+    {
+      const std::vector<gp_Pnt> aPoles = {
+        gp_Pnt(-4.0, -aY, -0.6 * aSide),
+        gp_Pnt(-4.0, aY, -0.6 * aSide),
+        gp_Pnt(4.0, -aY, aSide),
+        gp_Pnt(4.0, aY, aSide),
+      };
+      CheckBezierQuadric(aPoles, aFace, 2);
+    }
   }
 }
